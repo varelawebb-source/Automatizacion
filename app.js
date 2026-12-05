@@ -342,8 +342,8 @@ function largoPin() {
 function pintarPuntosPin() {
   const caja = $('pin-puntos');
   const total = largoPin() || Math.max(4, pinTecleado.length);
-  // Si ya sabemos el largo, el ✓ sobra: se desbloquea solo
-  $('pin-boton').style.visibility = largoPin() ? 'hidden' : 'visible';
+  // Al desbloquear nunca se usa el ✓ (se abre solo). Solo aparece al CREAR un PIN nuevo.
+  $('pin-boton').style.visibility = modoCrearPin ? 'visible' : 'hidden';
   caja.innerHTML = '';
   for (let i = 0; i < total; i++) {
     const p = document.createElement('span');
@@ -355,14 +355,38 @@ function pintarPuntosPin() {
 }
 
 function teclearPin(d) {
-  if (revisandoPin || pinTecleado.length >= (largoPin() || 6)) return;
+  if (pinTecleado.length >= (largoPin() || 6)) return;
   $('pin-error').textContent = '';
   pinTecleado += d;
   pintarPuntosPin();
-  // Se envía solo: al llegar al largo del PIN guardado, o con 6 números (no caben más)
+  if (modoCrearPin) {
+    if (pinTecleado.length === 6) setTimeout(() => enviarPin('auto'), 120);
+    return;
+  }
+  // Desbloqueo automático, como en el celular
   const largo = largoPin();
-  if ((largo && pinTecleado.length === largo) || pinTecleado.length === 6) {
-    setTimeout(() => enviarPin('auto'), 120); // un instante para que se vea el último punto
+  if (largo) {
+    if (pinTecleado.length === largo) setTimeout(() => enviarPin('auto'), 120);
+  } else if (pinTecleado.length >= 4) {
+    probarSilencioso(pinTecleado); // aún no sabemos el largo: prueba con 4, 5 y 6 números
+  }
+}
+
+// Prueba el PIN sin contar error (sirve cuando la app aún no sabe cuántos números tiene tu PIN)
+async function probarSilencioso(pin) {
+  const hash = await hashPin(pin, localStorage.getItem(CLAVES.pinSalt) || '');
+  if (pin !== pinTecleado || $('pantalla-pin').hidden) return; // siguió escribiendo o ya entró
+  if (hash === localStorage.getItem(CLAVES.pinHash)) {
+    const intentos = leer(CLAVES.intentos, { fallos: 0, hasta: 0 });
+    if (Date.now() < intentos.hasta) {
+      return errorPin(`Demasiados intentos. Espera ${Math.ceil((intentos.hasta - Date.now()) / 1000)} segundos.`);
+    }
+    guardar(CLAVES.intentos, { fallos: 0, hasta: 0 });
+    localStorage.setItem(CLAVES.pinLargo, String(pin.length));
+    pinTecleado = '';
+    entrar();
+  } else if (pin.length === 6) {
+    enviarPin('auto'); // con 6 números ya no hay más opciones: cuenta como intento fallido
   }
 }
 
