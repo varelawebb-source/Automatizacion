@@ -14,8 +14,8 @@
   <meta name="application-name" content="Varela Automation">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="styles.css">
-  <!-- Librería MQTT.js (versión 5.x) desde CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js" defer></script>
+  <!-- Librería MQTT.js (versión fija 5.11.0) desde CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/mqtt@5.11.0/dist/mqtt.min.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -111,12 +111,12 @@
 
     <form id="form-config" class="tarjeta formulario" autocomplete="off">
       <label>Servidor (broker)
-        <input id="cfg-host" class="campo" type="text" placeholder="xxxxxxxx.s1.eu.hivemq.cloud"
+        <input id="cfg-host" class="campo" type="text" placeholder="xxxxxxxx.aka.eu-central-1.emqxsl.com"
                autocapitalize="off" spellcheck="false" required>
       </label>
       <div class="fila">
         <label>Puerto
-          <input id="cfg-puerto" class="campo" type="number" value="8884" min="1" max="65535" required>
+          <input id="cfg-puerto" class="campo" type="number" value="8084" min="1" max="65535" required>
         </label>
         <label>Ruta
           <input id="cfg-ruta" class="campo" type="text" value="/mqtt" autocapitalize="off" required>

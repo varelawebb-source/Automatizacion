@@ -1,8 +1,8 @@
 /* Service worker: guarda la interfaz para que abra sin internet.
    El control MQTT usa WebSocket, que NO pasa por aquí: sin internet, el botón no hace nada. */
 
-const VERSION = 'varela-v2'; // cambia este número cada vez que subas cambios
-const MQTT_CDN = 'https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js';
+const VERSION = 'varela-v3'; // cambia este número cada vez que subas cambios
+const MQTT_CDN = 'https://cdn.jsdelivr.net/npm/mqtt@5.11.0/dist/mqtt.min.js';
 const ARCHIVOS = [
   './',
   './index.html',

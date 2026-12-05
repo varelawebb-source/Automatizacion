@@ -262,7 +262,7 @@ function limpiarTema(t) {
 function abrirConfig() {
   const cfg = leer(CLAVES.config, {});
   $('cfg-host').value = cfg.host || '';
-  $('cfg-puerto').value = cfg.puerto || 8884;
+  $('cfg-puerto').value = cfg.puerto || 8084;
   $('cfg-ruta').value = cfg.ruta || '/mqtt';
   $('cfg-usuario').value = cfg.usuario || '';
   $('cfg-clave').value = cfg.clave || '';
@@ -328,7 +328,8 @@ function conectarMQTT() {
     clean: true,             // sesión limpia: no se guardan mensajes viejos
     reconnectPeriod: 5000,   // reintenta cada 5 s
     connectTimeout: 10000,
-    keepalive: 30,
+    keepalive: 60,           // cada 60 s la app avisa al broker "sigo aquí"
+    timerVariant: 'native',  // relojes normales del navegador (más estables en celulares)
     queueQoSZero: false,     // si no hay conexión, NO guarda el comando para después
   });
 
@@ -337,13 +338,12 @@ function conectarMQTT() {
     pintarConexion('ok');
     ocultarAviso();
 
-    cliente.subscribe(temaEstado(), { qos: 1 }, (err) => {
-      if (err) mostrarAviso('Conectado, pero no se pudo leer el estado: ' + err.message);
+    cliente.subscribe(temaEstado(), { qos: 0 }, (err) => {
+      // Si la conexión se cortó antes de responder, no es un error real: se reintentará solo.
+      if (err && conectado) mostrarAviso('Conectado, pero no se pudo leer el estado: ' + err.message);
     });
-
-    // Seguridad: borra cualquier comando "retenido" que haya quedado en el broker por error.
-    // Un mensaje vacío con retain=true elimina el retenido. El ESP32 ignora mensajes vacíos.
-    cliente.publish(temaComando(), '', { qos: 0, retain: true });
+    // Nota: la app NUNCA publica comandos retenidos, y el ESP32 ignora lo que llega
+    // en sus primeros 2 segundos de conexión. Así no hay aperturas al reconectar.
   });
 
   cliente.on('reconnect', () => pintarConexion('conectando'));
@@ -356,6 +356,8 @@ function conectarMQTT() {
       mostrarAviso('Usuario o contraseña MQTT incorrectos (o sin permisos). Revisa la Configuración.');
       desconectarMQTT();
       pintarConexion('error');
+    } else if (err && /keepalive/i.test(err.message || '')) {
+      mostrarAviso('Se cortó la conexión con el broker. Reconectando sola…');
     } else {
       mostrarAviso('Error de conexión MQTT: ' + (err && err.message ? err.message : 'desconocido'));
     }
