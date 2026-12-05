@@ -1,5 +1,5 @@
 /* =========================================================
-   Varela Automation — versión Firebase (Etapa 1.5)
+   Varela Automation — versión Firebase (Etapa 1.6, diseño nuevo)
    Registro, activación por código, invitaciones y panel de administración.
    JavaScript puro con módulos. Sin frameworks ni build.
    ========================================================= */
@@ -20,6 +20,7 @@ const CLAVES = {
   pinSalt: 'varela.pinSalt',
   intentos: 'varela.intentos',
   ultimoPorton: 'varela.ultimoPorton',
+  titulo: 'varela.titulo',
 };
 const SESION = 'varela.sesion';
 const BLOQUEO_MS = 3000;
@@ -29,6 +30,8 @@ const LATIDO_MAX_MS = 90000;
 const AUTOBLOQUEO_MS = 5 * 60 * 1000;
 const INVITACION_MS = 24 * 60 * 60 * 1000;
 const MAX_FALLOS_PIN = 5;
+const TITULO_DEFECTO = 'Mis dispositivos';
+const PANTALLAS_BARRA = ['pantalla-principal', 'pantalla-historial', 'pantalla-porton', 'pantalla-cuenta'];
 const ALFABETO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I para no confundir
 
 const $ = (id) => document.getElementById(id);
@@ -64,6 +67,13 @@ let timerConfirmacion = null;
 let ocultoDesde = 0;
 let modoCrearPin = false;
 let modoRegistro = false;
+let pinTecleado = '';
+let pinPrimero = null;       // al crear PIN: el primero que escribiste, para compararlo
+let desuscribirLista = [];   // nombres/estado de los otros dispositivos
+let resumenPortones = {};
+let claveLista = '';
+let historialActual = [];
+let filtroHistorial = 'todo';
 
 const ahoraServidor = () => Date.now() + desfaseServidor;
 
@@ -120,15 +130,36 @@ function registrarServiceWorker() {
 function mostrar(id) {
   ocultarAviso(); // al cambiar de pantalla, el aviso anterior ya no aplica
   for (const p of PANTALLAS) $(p).hidden = p !== id;
+  const conBarra = PANTALLAS_BARRA.includes(id);
+  $('barra').hidden = !conBarra;
+  document.querySelectorAll('.barra-item').forEach((b) => b.classList.toggle('activo', b.dataset.pantalla === id));
   window.scrollTo(0, 0);
 }
 
 function conectarEventos() {
   $('form-login').addEventListener('submit', enviarLogin);
   $('olvide-clave').addEventListener('click', olvideClave);
-  $('cambiar-modo-login').addEventListener('click', () => ponerModoRegistro(!modoRegistro));
+  $('seg-entrar').addEventListener('click', () => ponerModoRegistro(false));
+  $('seg-crear').addEventListener('click', () => ponerModoRegistro(true));
+  ['login-correo', 'login-clave', 'login-clave2'].forEach((c) =>
+    $(c).addEventListener('input', () => limpiarErrorCampo(c)));
   $('form-pin').addEventListener('submit', enviarPin);
+  document.querySelectorAll('#teclado [data-d]').forEach((b) =>
+    b.addEventListener('click', () => teclearPin(b.dataset.d)));
+  $('pin-borrar').addEventListener('click', borrarPin);
+  $('pin-olvide').addEventListener('click', cerrarSesion);
+  document.addEventListener('keydown', teclaFisicaPin);
+  $('ir-inicio').addEventListener('click', () => mostrar('pantalla-principal'));
   $('ir-historial').addEventListener('click', () => mostrar('pantalla-historial'));
+  $('bloquear-cuenta').addEventListener('click', bloquearApp);
+  $('editar-titulo').addEventListener('click', editarTitulo);
+  $('form-titulo').addEventListener('submit', guardarTitulo);
+  $('titulo-campo').addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarEdicionTitulo(); });
+  document.querySelectorAll('.filtro').forEach((b) => b.addEventListener('click', () => {
+    filtroHistorial = b.dataset.filtro;
+    document.querySelectorAll('.filtro').forEach((x) => x.classList.toggle('activo', x === b));
+    pintarHistorial(historialActual);
+  }));
   $('ir-porton').addEventListener('click', abrirPantallaPorton);
   $('ir-cuenta').addEventListener('click', abrirCuenta);
   $('ir-admin').addEventListener('click', abrirAdmin);
@@ -141,17 +172,17 @@ function conectarEventos() {
     b.addEventListener('click', () => abrirAgregar()));
   $('cambiar-pin').addEventListener('click', cambiarPin);
   $('cerrar-sesion').addEventListener('click', cerrarSesion);
-  $('copiar-uid').addEventListener('click', (e) => copiar(usuario.uid, e.target));
+  $('copiar-uid').addEventListener('click', (e) => copiar(usuario.uid, e.currentTarget));
   $('aviso-cerrar').addEventListener('click', ocultarAviso);
   $('selector-porton').addEventListener('change', (e) => seleccionarPorton(e.target.value));
   $('form-codigo').addEventListener('submit', activarCodigo);
   $('form-nombre').addEventListener('submit', guardarNombre);
   $('crear-invitacion').addEventListener('click', crearInvitacion);
-  $('copiar-invitacion').addEventListener('click', (e) => copiar($('invitacion-codigo').textContent, e.target));
+  $('copiar-invitacion').addEventListener('click', (e) => copiar($('invitacion-codigo').textContent, e.currentTarget));
   $('compartir-invitacion').addEventListener('click', compartirInvitacion);
   $('salir-porton').addEventListener('click', salirDelPorton);
   $('form-nuevo-porton').addEventListener('submit', crearPortonAdmin);
-  $('copiar-esp32').addEventListener('click', (e) => copiar($('res-esp32').textContent, e.target));
+  $('copiar-esp32').addEventListener('click', (e) => copiar($('res-esp32').textContent, e.currentTarget));
 
   window.addEventListener('online', () => { actualizarSinInternet(); actualizarBoton(); });
   window.addEventListener('offline', () => { actualizarSinInternet(); actualizarBoton(); });
@@ -171,16 +202,21 @@ function conectarEventos() {
 // =========================================================
 function ponerModoRegistro(registro) {
   modoRegistro = registro;
-  $('login-titulo').textContent = registro ? 'Crear cuenta' : 'Iniciar sesión';
+  $('login-titulo').textContent = registro ? 'Crea tu cuenta' : 'Bienvenida de vuelta';
+  $('login-subtitulo').textContent = registro
+    ? 'Con tu cuenta podrás activar tu dispositivo con el código que te entregamos.'
+    : 'Entra con tu correo para abrir tus portones.';
   $('login-boton').textContent = registro ? 'Crear cuenta' : 'Entrar';
+  $('seg-entrar').classList.toggle('activo', !registro);
+  $('seg-crear').classList.toggle('activo', registro);
+  $('seg-entrar').setAttribute('aria-selected', String(!registro));
+  $('seg-crear').setAttribute('aria-selected', String(registro));
   $('login-clave2-caja').hidden = !registro;
   $('login-clave2').required = registro;
   $('olvide-clave').hidden = registro;
   $('login-clave').autocomplete = registro ? 'new-password' : 'current-password';
-  $('cambiar-modo-login').textContent = registro
-    ? '¿Ya tienes cuenta? Iniciar sesión'
-    : '¿No tienes cuenta? Crear cuenta';
   $('login-error').textContent = '';
+  ['login-correo', 'login-clave', 'login-clave2'].forEach(limpiarErrorCampo);
 }
 
 async function enviarLogin(ev) {
@@ -189,10 +225,15 @@ async function enviarLogin(ev) {
   const clave = $('login-clave').value;
   $('login-error').textContent = '';
 
-  if (modoRegistro) {
-    if (clave.length < 6) { $('login-error').textContent = 'La contraseña debe tener al menos 6 caracteres.'; return; }
-    if (clave !== $('login-clave2').value) { $('login-error').textContent = 'Las contraseñas no coinciden.'; return; }
-  }
+  // Revisión en español (reemplaza las burbujas en inglés del navegador)
+  let ok = true;
+  if (!correo) ok = errorCampo('login-correo', 'Escribe tu correo.') && false;
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) ok = errorCampo('login-correo', 'Ese correo no parece válido (ejemplo: nombre@gmail.com).') && false;
+  if (!clave) ok = errorCampo('login-clave', 'Escribe tu contraseña.') && false;
+  else if (modoRegistro && clave.length < 6) ok = errorCampo('login-clave', `Usa al menos 6 caracteres (llevas ${clave.length}).`) && false;
+  if (modoRegistro && clave.length >= 6 && clave !== $('login-clave2').value)
+    ok = errorCampo('login-clave2', 'Las contraseñas no coinciden.') && false;
+  if (!ok) return;
 
   $('login-boton').disabled = true;
   try {
@@ -217,6 +258,18 @@ async function olvideClave() {
   } catch (e) {
     $('login-error').textContent = traducirErrorAuth(e);
   }
+}
+
+function errorCampo(id, texto) {
+  $(id).classList.add('campo-error');
+  const err = $('err-' + id.replace('login-', ''));
+  if (err) { err.textContent = texto; err.hidden = false; }
+  return true;
+}
+function limpiarErrorCampo(id) {
+  $(id).classList.remove('campo-error');
+  const err = $('err-' + id.replace('login-', ''));
+  if (err) { err.textContent = ''; err.hidden = true; }
 }
 
 function traducirErrorAuth(e) {
@@ -258,55 +311,126 @@ async function hashPin(pin, salt) {
 
 function prepararPantallaPin() {
   modoCrearPin = !localStorage.getItem(CLAVES.pinHash);
+  pinTecleado = '';
+  pinPrimero = null;
   $('pin').value = ''; $('pin2').value = ''; $('pin-error').textContent = '';
-  $('pin2').hidden = !modoCrearPin;
-  $('pin2').required = modoCrearPin;
-  $('pin-titulo').textContent = modoCrearPin ? 'Crea tu PIN' : 'Ingresa tu PIN';
-  $('pin-subtitulo').textContent = modoCrearPin
-    ? 'Elige un PIN de 4 a 6 números para abrir la app rápido en este celular.'
-    : 'Escribe tu PIN de 4 a 6 números.';
-  $('pin-boton').textContent = modoCrearPin ? 'Guardar PIN' : 'Entrar';
+  textosPin();
+  pintarPuntosPin();
   mostrar('pantalla-pin');
-  setTimeout(() => $('pin').focus(), 50);
 }
 
+function textosPin() {
+  if (modoCrearPin && pinPrimero === null) {
+    $('pin-titulo').textContent = 'Crea tu PIN';
+    $('pin-subtitulo').textContent = 'Elige de 4 a 6 números.\nLo usarás para abrir la app en este teléfono.';
+  } else if (modoCrearPin) {
+    $('pin-titulo').textContent = 'Repite tu PIN';
+    $('pin-subtitulo').textContent = 'Escríbelo otra vez para confirmar.';
+  } else {
+    $('pin-titulo').textContent = 'App bloqueada';
+    $('pin-subtitulo').textContent = 'Ingresa tu PIN para seguir.\nTu sesión sigue abierta.';
+  }
+  $('pin-olvide').hidden = modoCrearPin;
+}
+
+function pintarPuntosPin() {
+  const caja = $('pin-puntos');
+  const total = Math.max(4, pinTecleado.length);
+  caja.innerHTML = '';
+  for (let i = 0; i < total; i++) {
+    const p = document.createElement('span');
+    if (i < pinTecleado.length) p.className = 'lleno';
+    caja.append(p);
+  }
+  caja.setAttribute('aria-label', `${pinTecleado.length} dígitos escritos`);
+  $('pin').value = pinTecleado;
+}
+
+function teclearPin(d) {
+  if (pinTecleado.length >= 6) return;
+  $('pin-error').textContent = '';
+  pinTecleado += d;
+  pintarPuntosPin();
+  // Con 6 números ya no caben más: se envía solo
+  if (pinTecleado.length === 6) enviarPin();
+}
+
+function borrarPin() {
+  pinTecleado = pinTecleado.slice(0, -1);
+  pintarPuntosPin();
+}
+
+function teclaFisicaPin(e) {
+  if ($('pantalla-pin').hidden) return;
+  if (/^[0-9]$/.test(e.key)) { e.preventDefault(); teclearPin(e.key); }
+  else if (e.key === 'Backspace') { e.preventDefault(); borrarPin(); }
+  else if (e.key === 'Enter') { e.preventDefault(); enviarPin(); }
+}
+
+function errorPin(t) {
+  $('pin-error').textContent = t;
+  const caja = $('pin-puntos');
+  caja.classList.remove('sacudir'); void caja.offsetWidth; caja.classList.add('sacudir');
+  if (navigator.vibrate) navigator.vibrate(80);
+  pinTecleado = '';
+  pintarPuntosPin();
+}
+
+let revisandoPin = false;
 async function enviarPin(ev) {
-  ev.preventDefault();
-  const pin = $('pin').value.trim();
-  const error = (t) => { $('pin-error').textContent = t; };
-  if (!/^\d{4,6}$/.test(pin)) return error('El PIN debe tener entre 4 y 6 números.');
+  if (ev) ev.preventDefault();
+  if (revisandoPin) return;
+  const pin = pinTecleado;
+  if (!/^\d{4,6}$/.test(pin)) {
+    $('pin-error').textContent = 'El PIN debe tener entre 4 y 6 números.';
+    return;
+  }
 
   if (modoCrearPin) {
-    if (pin !== $('pin2').value.trim()) return error('Los dos PIN no coinciden.');
+    if (pinPrimero === null) {
+      pinPrimero = pin;
+      pinTecleado = '';
+      textosPin();
+      pintarPuntosPin();
+      return;
+    }
+    if (pin !== pinPrimero) {
+      pinPrimero = null;
+      textosPin();
+      return errorPin('Los dos PIN no coinciden. Empieza de nuevo.');
+    }
     const salt = aHex(crypto.getRandomValues(new Uint8Array(16)));
     localStorage.setItem(CLAVES.pinSalt, salt);
     localStorage.setItem(CLAVES.pinHash, await hashPin(pin, salt));
     guardar(CLAVES.intentos, { fallos: 0, hasta: 0 });
+    pinTecleado = '';
     return entrar();
   }
 
   const intentos = leer(CLAVES.intentos, { fallos: 0, hasta: 0 });
   if (Date.now() < intentos.hasta) {
-    return error(`Demasiados intentos. Espera ${Math.ceil((intentos.hasta - Date.now()) / 1000)} segundos.`);
+    return errorPin(`Demasiados intentos. Espera ${Math.ceil((intentos.hasta - Date.now()) / 1000)} segundos.`);
   }
-  $('pin-boton').disabled = true;
+  revisandoPin = true;
   const hash = await hashPin(pin, localStorage.getItem(CLAVES.pinSalt) || '');
-  $('pin-boton').disabled = false;
+  revisandoPin = false;
 
   if (hash === localStorage.getItem(CLAVES.pinHash)) {
     guardar(CLAVES.intentos, { fallos: 0, hasta: 0 });
+    pinTecleado = '';
     entrar();
   } else {
     intentos.fallos += 1;
+    let texto;
     if (intentos.fallos >= MAX_FALLOS_PIN) {
       const castigo = 30000 * (intentos.fallos - MAX_FALLOS_PIN + 1);
       intentos.hasta = Date.now() + castigo;
-      error(`PIN incorrecto. Bloqueado por ${castigo / 1000} segundos.`);
+      texto = `PIN incorrecto. Bloqueado por ${castigo / 1000} segundos.`;
     } else {
-      error(`PIN incorrecto. Te quedan ${MAX_FALLOS_PIN - intentos.fallos} intentos.`);
+      texto = `PIN incorrecto. Te quedan ${MAX_FALLOS_PIN - intentos.fallos} intentos.`;
     }
     guardar(CLAVES.intentos, intentos);
-    $('pin').value = '';
+    errorPin(texto);
   }
 }
 
@@ -343,6 +467,14 @@ function entrar() {
     esAdmin = s.val() === true;
     $('ir-admin').hidden = !esAdmin;
   }, () => { esAdmin = false; $('ir-admin').hidden = true; }));
+  // Título de la pantalla de inicio ("Mis dispositivos" o el que elijas)
+  pintarTitulo(leer(CLAVES.titulo + '.' + usuario.uid, null));
+  desuscribirGeneral.push(onValue(ref(db, `usuarios/${usuario.uid}/titulo`), (s) => {
+    if (typeof s.val() === 'string') {
+      guardar(CLAVES.titulo + '.' + usuario.uid, s.val());
+      pintarTitulo(s.val());
+    }
+  }, () => {}));
   desuscribirGeneral.push(onValue(ref(db, `usuarios/${usuario.uid}/portones`), (s) => {
     portones = s.val() || {};
     pintarSelector();
@@ -352,12 +484,49 @@ function entrar() {
 function detenerTodo() {
   desuscribirGeneral.forEach((f) => f());
   desuscribirGeneral = [];
+  detenerLista();
+  cerrarEdicionTitulo();
   detenerAdmin();
   dejarPorton();
   portones = {};
   portonId = null;
   conectado = false;
   esAdmin = false;
+}
+
+function detenerLista() {
+  desuscribirLista.forEach((f) => f());
+  desuscribirLista = [];
+  resumenPortones = {};
+  claveLista = '';
+}
+
+// ---------- Título editable ----------
+function pintarTitulo(t) {
+  $('titulo-inicio').textContent = (t && String(t).trim()) || TITULO_DEFECTO;
+}
+function editarTitulo() {
+  $('titulo-campo').value = $('titulo-inicio').textContent;
+  $('titulo-caja').hidden = true;
+  $('form-titulo').hidden = false;
+  $('titulo-campo').focus();
+  $('titulo-campo').select();
+}
+function cerrarEdicionTitulo() {
+  $('titulo-caja').hidden = false;
+  $('form-titulo').hidden = true;
+}
+async function guardarTitulo(ev) {
+  ev.preventDefault();
+  const t = $('titulo-campo').value.trim().slice(0, 30) || TITULO_DEFECTO;
+  pintarTitulo(t);
+  cerrarEdicionTitulo();
+  guardar(CLAVES.titulo + '.' + usuario.uid, t); // queda en este teléfono aunque falle lo de abajo
+  try {
+    await set(ref(db, `usuarios/${usuario.uid}/titulo`), t);
+  } catch (e) {
+    console.warn('Título solo guardado en este teléfono (¿publicaste las reglas nuevas?):', e);
+  }
 }
 
 function dejarPorton() {
@@ -375,6 +544,8 @@ function pintarSelector() {
   $('con-portones').hidden = ids.length === 0;
 
   if (ids.length === 0) {
+    detenerLista();
+    pintarOtros();
     dejarPorton();
     portonId = null;
     pintarEstado();
@@ -385,15 +556,78 @@ function pintarSelector() {
   for (const id of ids) {
     const op = document.createElement('option');
     op.value = id;
-    op.textContent = 'Portón';
+    op.textContent = (resumenPortones[id] && resumenPortones[id].nombre) || 'Portón';
     select.append(op);
   }
-  $('selector-porton-caja').hidden = ids.length < 2;
+
+  // Escucha nombre y estado de cada dispositivo (para las tarjetas chicas).
+  // Solo se vuelve a suscribir si cambió la lista de dispositivos.
+  const clave = ids.slice().sort().join(',');
+  if (clave !== claveLista) {
+    detenerLista();
+    claveLista = clave;
+    for (const id of ids) {
+      resumenPortones[id] = { nombre: 'Portón', estado: null };
+      desuscribirLista.push(onValue(ref(db, `portones/${id}/nombre`), (s) => {
+        resumenPortones[id].nombre = s.val() || 'Portón';
+        pintarOtros();
+      }, () => {}));
+      desuscribirLista.push(onValue(ref(db, `portones/${id}/estado`), (s) => {
+        resumenPortones[id].estado = s.val();
+        pintarOtros();
+      }, () => {}));
+    }
+  }
 
   const guardado = leer(CLAVES.ultimoPorton, null);
   const elegido = ids.includes(portonId) ? portonId : (ids.includes(guardado) ? guardado : ids[0]);
   select.value = elegido;
   if (elegido !== portonId || desuscribirPorton.length === 0) seleccionarPorton(elegido);
+  pintarOtros();
+}
+
+function hace(ts) {
+  const seg = Math.max(0, Math.round((ahoraServidor() - ts) / 1000));
+  if (seg < 60) return `hace ${seg} s`;
+  if (seg < 3600) return `hace ${Math.round(seg / 60)} min`;
+  if (seg < 86400) return `hace ${Math.round(seg / 3600)} h`;
+  return `hace ${Math.round(seg / 86400)} días`;
+}
+
+// Tarjetas chicas de los OTROS dispositivos: al tocarlas pasan a ser el principal
+function pintarOtros() {
+  const caja = $('otros-portones');
+  caja.innerHTML = '';
+  for (const [id, r] of Object.entries(resumenPortones)) {
+    if (id === portonId) continue;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'porton-chico';
+    const info = document.createElement('div');
+    const n = document.createElement('span');
+    n.className = 'nombre';
+    n.textContent = r.nombre;
+    const d = document.createElement('span');
+    const linea = enLinea(r.estado);
+    d.className = 'detalle' + (linea ? '' : ' alerta');
+    const punto = document.createElement('span');
+    punto.className = 'punto ' + (linea ? 'punto-verde' : 'punto-amarillo');
+    const txt = document.createElement('span');
+    txt.textContent = linea ? 'En línea'
+      : (r.estado && r.estado.latido ? 'Sin señal ' + hace(r.estado.latido) : 'Sin datos del equipo');
+    d.append(punto, txt);
+    info.append(n, d);
+    const c = document.createElement('span');
+    c.className = 'cambiar';
+    c.textContent = 'Usar';
+    b.append(info, c);
+    b.setAttribute('aria-label', `Cambiar a ${r.nombre}`);
+    b.addEventListener('click', () => { $('selector-porton').value = id; seleccionarPorton(id); window.scrollTo(0, 0); });
+    caja.append(b);
+  }
+  for (const op of $('selector-porton').options) {
+    if (resumenPortones[op.value]) op.textContent = resumenPortones[op.value].nombre;
+  }
 }
 
 function seleccionarPorton(id) {
@@ -413,6 +647,8 @@ function seleccionarPorton(id) {
   desuscribirPorton.push(onValue(ref(db, `${base}/nombre`), (s) => {
     datosPorton.nombre = s.val() || 'Portón';
     $('porton-nombre').textContent = datosPorton.nombre;
+    $('personas-de').textContent = 'Quién puede abrir ' + datosPorton.nombre;
+    $('historial-de').textContent = datosPorton.nombre + ' · últimas 50 aperturas';
     const op = [...$('selector-porton').options].find((o) => o.value === id);
     if (op) op.textContent = datosPorton.nombre;
     if (!$('pantalla-porton').hidden) pintarPantallaPorton();
@@ -448,6 +684,7 @@ function seleccionarPorton(id) {
 
   pintarEstado();
   actualizarBoton();
+  pintarOtros();
 }
 
 // ---------- Conexión ----------
@@ -468,23 +705,27 @@ function enLinea(estado) {
 function pintarEstado() {
   const el = $('estado-texto');
   const disp = $('dispositivo-texto');
+  const punto = $('disp-punto');
   if (!portonId || !estadoPorton) {
     el.textContent = 'Desconocido';
-    el.className = 'estado estado-desconocido';
-    disp.textContent = portonId ? 'El dispositivo aún no ha enviado datos' : '';
+    el.className = 'pastilla estado-desconocido';
+    punto.className = 'punto punto-gris';
+    disp.textContent = portonId ? 'El equipo aún no ha enviado datos' : '';
     return;
   }
   if (!enLinea(estadoPorton)) {
-    el.textContent = 'Desconectado';
-    el.className = 'estado estado-alerta';
-    disp.textContent = 'El dispositivo no está dando señal';
+    el.textContent = 'Sin señal';
+    el.className = 'pastilla estado-alerta';
+    punto.className = 'punto punto-amarillo';
+    disp.textContent = estadoPorton.latido ? 'Última señal ' + hace(estadoPorton.latido) : 'El equipo no está dando señal';
     return;
   }
   const mapa = { abierto: ['Abierto', 'estado-abierto'], cerrado: ['Cerrado', 'estado-cerrado'] };
-  const [texto, clase] = mapa[estadoPorton.valor] || ['Desconocido', 'estado-desconocido'];
+  const [texto, clase] = mapa[estadoPorton.valor] || ['En línea', 'estado-desconocido'];
   el.textContent = texto;
-  el.className = 'estado ' + clase;
-  disp.textContent = 'Dispositivo en línea';
+  el.className = 'pastilla ' + clase;
+  punto.className = 'punto punto-verde';
+  disp.textContent = 'En línea · señal ' + hace(estadoPorton.latido);
 }
 
 // =========================================================
@@ -638,22 +879,78 @@ function formatoFecha(ts) {
     f.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+function tipoEvento(r) {
+  const res = String(r.resultado || '');
+  return res.startsWith('Confirmado') ? 'ok' : (res.includes('no confirmó') ? 'error' : 'pendiente');
+}
+function nombreCorto(correo) {
+  if (!correo) return 'Alguien';
+  if (usuario && correo === usuario.email) return 'Tú';
+  return correo.split('@')[0];
+}
+function etiquetaDia(ts) {
+  const f = new Date(typeof ts === 'number' ? ts : Date.now());
+  const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  const dia = new Date(f); dia.setHours(0, 0, 0, 0);
+  const dif = Math.round((hoy - dia) / 86400000);
+  if (dif === 0) return 'HOY';
+  if (dif === 1) return 'AYER';
+  return f.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase();
+}
+function horaCorta(ts) {
+  return new Date(typeof ts === 'number' ? ts : Date.now()).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+}
+
 function pintarHistorial(lista) {
-  const ul = $('lista-historial');
-  ul.innerHTML = '';
-  $('historial-vacio').hidden = lista.length > 0;
-  for (const r of lista) {
-    const li = document.createElement('li');
-    const res = String(r.resultado || '');
-    li.className = res.startsWith('Confirmado') ? 'ok' : (res.includes('no confirmó') ? 'error' : 'pendiente');
-    const f = document.createElement('div');
-    f.className = 'hist-fecha';
-    f.textContent = formatoFecha(r.ts) + (r.correo ? ' · ' + r.correo : '');
-    const t = document.createElement('div');
-    t.className = 'hist-resultado';
-    t.textContent = res;
-    li.append(f, t);
-    ul.append(li);
+  historialActual = lista;
+  // Última apertura (en la pantalla de inicio)
+  const ultima = lista[0];
+  $('ultima-apertura').textContent = ultima
+    ? `Última vez: ${nombreCorto(ultima.correo)}, ${etiquetaDia(ultima.ts).toLowerCase()} ${horaCorta(ultima.ts)}` +
+      (tipoEvento(ultima) === 'ok' ? ' · confirmada' : '')
+    : '';
+
+  const caja = $('lista-historial');
+  caja.innerHTML = '';
+  const filtrada = lista.filter((r) => filtroHistorial === 'todo' || tipoEvento(r) === filtroHistorial);
+  $('historial-vacio').hidden = filtrada.length > 0;
+  $('historial-vacio').textContent = lista.length === 0 ? 'Aún no hay aperturas registradas.' : 'No hay registros con este filtro.';
+
+  let grupo = null, diaActual = null;
+  const textos = { ok: 'abrió', error: 'intentó abrir', pendiente: 'envió la orden' };
+  const textosTu = { ok: 'abriste', error: 'intentaste abrir', pendiente: 'enviaste la orden' };
+  for (const r of filtrada) {
+    const dia = etiquetaDia(r.ts);
+    if (dia !== diaActual) {
+      diaActual = dia;
+      grupo = document.createElement('section');
+      grupo.className = 'grupo-dia';
+      const h = document.createElement('h3');
+      h.textContent = dia;
+      grupo.append(h);
+      caja.append(grupo);
+    }
+    const tipo = tipoEvento(r);
+    const fila = document.createElement('div');
+    fila.className = 'evento';
+    const ic = document.createElement('span');
+    ic.className = 'icono-evento ' + tipo;
+    ic.textContent = (r.correo || '?').charAt(0).toUpperCase();
+    const info = document.createElement('div');
+    const quien = document.createElement('span');
+    quien.className = 'quien';
+    const yo = usuario && r.correo === usuario.email;
+    quien.textContent = yo ? `Tú ${textosTu[tipo]}` : `${nombreCorto(r.correo)} ${textos[tipo]}`;
+    const que = document.createElement('span');
+    que.className = 'que';
+    que.textContent = tipo === 'ok' ? 'Confirmada por el portón'
+      : (tipo === 'error' ? 'El portón no respondió' : String(r.resultado || 'Esperando confirmación'));
+    info.append(quien, que);
+    const hora = document.createElement('span');
+    hora.className = 'hora';
+    hora.textContent = horaCorta(r.ts);
+    fila.append(ic, info, hora);
+    grupo.append(fila);
   }
 }
 
@@ -712,8 +1009,8 @@ async function activarCodigo(ev) {
     pintarSelector();
     mostrar('pantalla-principal');
     mostrarAviso(tipo === 'activacion'
-      ? '✅ Portón activado. Eres el dueño: desde "Portón" puedes invitar a tu familia.'
-      : '✅ Listo, ya tienes acceso al portón.');
+      ? '✅ Dispositivo activado. Eres el dueño: desde "Personas" puedes invitar a tu familia.'
+      : '✅ Listo, ya tienes acceso al dispositivo.');
   } catch (e) {
     if (/permission/i.test(String(e.code || e.message))) {
       error('No se pudo usar el código: ya fue usado, la invitación venció o fue cancelada.');
@@ -757,22 +1054,35 @@ function pintarPantallaPorton() {
   ul.innerHTML = '';
   const miembros = Object.entries(datosPorton.miembros || {})
     .sort((a, b) => (a[1].rol === 'dueno' ? -1 : 1) - (b[1].rol === 'dueno' ? -1 : 1));
-  for (const [uid, m] of miembros) {
+  miembros.forEach(([uid, m], i) => {
     const li = document.createElement('li');
-    const txt = document.createElement('span');
-    txt.textContent = (m.correo || uid) + (m.rol === 'dueno' ? ' · dueño' : '') +
-      (uid === usuario.uid ? ' (tú)' : '');
-    li.append(txt);
-    if (dueno && uid !== usuario.uid) {
+    const av = document.createElement('span');
+    av.className = 'avatar' + (i % 4 ? ' c' + (i % 4) : '');
+    av.textContent = (m.correo || '?').charAt(0);
+    const info = document.createElement('div');
+    info.className = 'info';
+    const n = document.createElement('strong');
+    n.textContent = (m.correo ? m.correo.split('@')[0] : uid) + (uid === usuario.uid ? ' (tú)' : '');
+    const d = document.createElement('span');
+    d.textContent = m.correo || '';
+    info.append(n, d);
+    li.append(av, info);
+    if (m.rol === 'dueno') {
+      const r = document.createElement('span');
+      r.className = 'rol';
+      r.textContent = 'Dueño';
+      li.append(r);
+    } else if (dueno && uid !== usuario.uid) {
       const b = document.createElement('button');
-      b.className = 'boton-mini boton-mini-peligro';
+      b.className = 'quitar';
       b.type = 'button';
-      b.textContent = 'Quitar';
+      b.textContent = '✕';
+      b.setAttribute('aria-label', 'Quitar a ' + (m.correo || 'esta persona'));
       b.addEventListener('click', () => quitarMiembro(uid, m.correo));
       li.append(b);
     }
     ul.append(li);
-  }
+  });
 
   // Invitaciones pendientes
   const ulInv = $('lista-invitaciones');
@@ -803,7 +1113,15 @@ function pintarPantallaPorton() {
 async function guardarNombre(ev) {
   ev.preventDefault();
   const nombre = $('porton-nombre-campo').value.trim();
-  if (!nombre) return;
+  const err = $('err-nombre');
+  err.hidden = true;
+  $('porton-nombre-campo').classList.remove('campo-error');
+  if (!nombre) {
+    err.textContent = 'Escribe un nombre (por ejemplo "Casa").';
+    err.hidden = false;
+    $('porton-nombre-campo').classList.add('campo-error');
+    return;
+  }
   try {
     await set(ref(db, `portones/${portonId}/nombre`), nombre.slice(0, 40));
     mostrarAviso('Nombre guardado.');
@@ -876,6 +1194,7 @@ async function salirDelPorton() {
 function abrirCuenta() {
   $('cuenta-correo').textContent = usuario ? usuario.email : '';
   $('cuenta-uid').textContent = usuario ? usuario.uid : '';
+  $('cuenta-inicial').textContent = usuario && usuario.email ? usuario.email.charAt(0).toUpperCase() : '?';
   $('ir-admin').hidden = !esAdmin;
   mostrar('pantalla-cuenta');
 }
@@ -957,24 +1276,37 @@ function pintarListaAdmin(lista, creds) {
   ul.innerHTML = '';
   const entradas = Object.entries(lista).sort((a, b) => (b[1].creado || 0) - (a[1].creado || 0));
   $('admin-vacio').hidden = entradas.length > 0;
+  $('cifra-total').textContent = entradas.length;
+  $('cifra-activos').textContent = entradas.filter(([, p]) => p.dueno).length;
+  $('cifra-linea').textContent = entradas.filter(([, p]) => enLinea(p.estado)).length;
 
   for (const [pid, p] of entradas) {
     const li = document.createElement('li');
+    const cab = document.createElement('div');
+    cab.className = 'admin-cabeza';
     const titulo = document.createElement('strong');
     titulo.textContent = p.nombre || pid;
+    const est = document.createElement('span');
+    const linea = enLinea(p.estado);
+    est.className = 'pastilla ' + (linea ? 'estado-abierto' : 'estado-alerta');
+    est.textContent = linea ? 'En línea' : 'Sin señal';
+    cab.append(titulo, est);
 
     const dueno = p.dueno && p.miembros && p.miembros[p.dueno] ? p.miembros[p.dueno].correo : null;
     const nMiembros = p.miembros ? Object.keys(p.miembros).length : 0;
-    const info = document.createElement('div');
-    info.className = 'texto-suave';
-    info.textContent = [
+    const datos = document.createElement('div');
+    datos.className = 'admin-datos';
+    const filas = [
       dueno ? `Dueño: ${dueno}` : `Sin activar · código ${formatoCodigo(p.activacion || '')}`,
-      `${nMiembros} persona(s)`,
-      enLinea(p.estado) ? 'Dispositivo en línea' : 'Dispositivo sin señal',
-      p.creado ? 'Creado ' + formatoFecha(p.creado).split(' · ')[0] : '',
-    ].filter(Boolean).join(' · ');
-
-    li.append(titulo, info);
+      `${nMiembros} persona${nMiembros === 1 ? '' : 's'} con acceso`,
+      p.creado ? 'Creado el ' + formatoFecha(p.creado).split(' · ')[0] : '',
+    ].filter(Boolean);
+    for (const t of filas) {
+      const sp = document.createElement('span');
+      sp.textContent = t;
+      datos.append(sp);
+    }
+    li.append(cab, datos);
 
     if (creds[pid]) {
       const b = document.createElement('button');
@@ -992,14 +1324,14 @@ function pintarListaAdmin(lista, creds) {
 // UTILIDADES Y AVISOS
 // =========================================================
 async function copiar(texto, boton) {
-  const original = boton ? boton.textContent : '';
+  const original = boton ? boton.innerHTML : '';
   try {
     await navigator.clipboard.writeText(texto);
     if (boton) boton.textContent = '¡Copiado!';
   } catch {
     if (boton) boton.textContent = 'Cópialo a mano';
   }
-  if (boton) setTimeout(() => { boton.textContent = original; }, 2000);
+  if (boton) setTimeout(() => { boton.innerHTML = original; }, 2000);
 }
 
 let timerAviso = null;

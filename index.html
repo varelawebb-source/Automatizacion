@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1115">
+  <meta name="theme-color" content="#0b0d10">
   <meta name="description" content="Varela Automation: control de portón con Firebase">
   <title>Varela Automation</title>
   <link rel="manifest" href="manifest.json">
@@ -13,10 +13,33 @@
   <meta name="apple-mobile-web-app-title" content="Varela Automation">
   <meta name="application-name" content="Varela Automation">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
+
+  <!-- Íconos reutilizables -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-porton" viewBox="0 0 24 24"><path d="M3 4v17M21 4v17M7 7v12M11 7v12M15 7v12M19 7v12M3 9h18M3 17h18"/></symbol>
+      <symbol id="i-candado" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+      <symbol id="i-casa" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-reloj" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-personas" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></symbol>
+      <symbol id="i-usuario" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="i-lapiz" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+      <symbol id="i-flecha" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="i-atras" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+      <symbol id="i-mas" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-borrar" viewBox="0 0 24 24"><path d="M9 5h11v14H9l-6-7z"/><path d="m12 9 5 6M17 9l-5 6"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+      <symbol id="i-escudo" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></symbol>
+      <symbol id="i-alerta" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.5"/></symbol>
+    </defs>
+  </svg>
 
   <div id="aviso" class="aviso" role="alert" hidden>
     <span id="aviso-texto"></span>
@@ -28,252 +51,347 @@
 
   <!-- ============ CARGANDO ============ -->
   <section id="pantalla-cargando" class="pantalla pantalla-centrada">
-    <div class="tarjeta tarjeta-pin">
-      <img src="icons/icon-192.png" alt="" class="logo">
+    <div class="centro">
+      <span class="logo-caja"><svg class="ico" width="32" height="32"><use href="#i-porton"/></svg></span>
       <p class="marca">Varela Automation</p>
       <p id="cargando-texto" class="texto-suave">Cargando…</p>
     </div>
   </section>
 
   <!-- ============ INICIO DE SESIÓN / CREAR CUENTA ============ -->
-  <section id="pantalla-login" class="pantalla pantalla-centrada" hidden>
-    <div class="tarjeta tarjeta-pin">
-      <img src="icons/icon-192.png" alt="" class="logo">
-      <p class="marca">Varela Automation</p>
-      <h1 id="login-titulo">Iniciar sesión</h1>
-      <form id="form-login" class="formulario formulario-login" autocomplete="on">
-        <label>Correo
-          <input id="login-correo" class="campo" type="email" autocomplete="username" required>
-        </label>
-        <label>Contraseña
-          <input id="login-clave" class="campo" type="password" autocomplete="current-password" minlength="6" required>
-        </label>
-        <label id="login-clave2-caja" hidden>Repite la contraseña
-          <input id="login-clave2" class="campo" type="password" autocomplete="new-password" minlength="6">
-        </label>
-        <p id="login-error" class="error" role="alert"></p>
-        <button id="login-boton" class="boton boton-primario" type="submit">Entrar</button>
-        <button id="olvide-clave" class="boton-enlace" type="button">Olvidé mi contraseña</button>
-        <button id="cambiar-modo-login" class="boton-enlace" type="button">¿No tienes cuenta? Crear cuenta</button>
-      </form>
+  <section id="pantalla-login" class="pantalla" hidden>
+    <div class="centro login-cabeza">
+      <span class="logo-caja"><svg class="ico" width="32" height="32"><use href="#i-porton"/></svg></span>
+      <h1 id="login-titulo" class="titulo">Bienvenida de vuelta</h1>
+      <p id="login-subtitulo" class="texto-suave">Entra con tu correo para abrir tus portones.</p>
     </div>
+
+    <div class="segmentado" role="tablist" aria-label="Elegir">
+      <button id="seg-entrar" class="seg activo" type="button" role="tab" aria-selected="true">Entrar</button>
+      <button id="seg-crear" class="seg" type="button" role="tab" aria-selected="false">Crear cuenta</button>
+    </div>
+
+    <form id="form-login" class="formulario" autocomplete="on" novalidate>
+      <label>Correo
+        <input id="login-correo" class="campo" type="email" autocomplete="username" inputmode="email">
+        <span id="err-correo" class="error-campo" hidden></span>
+      </label>
+      <label>Contraseña
+        <input id="login-clave" class="campo" type="password" autocomplete="current-password">
+        <span id="err-clave" class="error-campo" hidden></span>
+      </label>
+      <label id="login-clave2-caja" hidden>Repite la contraseña
+        <input id="login-clave2" class="campo" type="password" autocomplete="new-password">
+        <span id="err-clave2" class="error-campo" hidden></span>
+      </label>
+      <p id="login-error" class="error" role="alert"></p>
+      <button id="login-boton" class="boton boton-primario" type="submit">Entrar</button>
+      <button id="olvide-clave" class="boton-enlace" type="button">Olvidé mi contraseña</button>
+    </form>
   </section>
 
   <!-- ============ PIN ============ -->
-  <section id="pantalla-pin" class="pantalla pantalla-centrada" hidden>
-    <div class="tarjeta tarjeta-pin">
-      <img src="icons/icon-192.png" alt="" class="logo">
-      <p class="marca">Varela Automation</p>
-      <h1 id="pin-titulo">Ingresa tu PIN</h1>
-      <p id="pin-subtitulo" class="texto-suave">Escribe tu PIN de 4 a 6 números.</p>
-      <form id="form-pin" autocomplete="off">
-        <input id="pin" class="campo campo-pin" type="password" inputmode="numeric"
-               pattern="[0-9]*" maxlength="6" placeholder="••••" aria-label="PIN" required>
-        <input id="pin2" class="campo campo-pin" type="password" inputmode="numeric"
-               pattern="[0-9]*" maxlength="6" placeholder="Repite el PIN" aria-label="Repite el PIN" hidden>
-        <p id="pin-error" class="error" role="alert"></p>
-        <button id="pin-boton" class="boton boton-primario" type="submit">Entrar</button>
-      </form>
+  <section id="pantalla-pin" class="pantalla pantalla-pin" hidden>
+    <div class="centro">
+      <span class="logo-caja redondo"><svg class="ico" width="28" height="28"><use href="#i-candado"/></svg></span>
+      <h1 id="pin-titulo" class="titulo">App bloqueada</h1>
+      <p id="pin-subtitulo" class="texto-suave pre">Ingresa tu PIN para seguir.
+Tu sesión sigue abierta.</p>
     </div>
+    <form id="form-pin" autocomplete="off" novalidate>
+      <!-- Campos ocultos: el teclado de abajo los llena (también puedes escribir con el teclado físico) -->
+      <input id="pin" type="hidden">
+      <input id="pin2" type="hidden">
+      <div id="pin-puntos" class="pin-puntos" aria-live="polite" aria-label="0 dígitos"></div>
+      <p id="pin-error" class="error centrado" role="alert"></p>
+      <div class="teclado" id="teclado">
+        <button type="button" class="tecla" data-d="1">1</button>
+        <button type="button" class="tecla" data-d="2">2</button>
+        <button type="button" class="tecla" data-d="3">3</button>
+        <button type="button" class="tecla" data-d="4">4</button>
+        <button type="button" class="tecla" data-d="5">5</button>
+        <button type="button" class="tecla" data-d="6">6</button>
+        <button type="button" class="tecla" data-d="7">7</button>
+        <button type="button" class="tecla" data-d="8">8</button>
+        <button type="button" class="tecla" data-d="9">9</button>
+        <button type="button" class="tecla tecla-plana" id="pin-borrar" aria-label="Borrar">
+          <svg class="ico" width="24" height="24"><use href="#i-borrar"/></svg></button>
+        <button type="button" class="tecla" data-d="0">0</button>
+        <button type="submit" class="tecla tecla-ok" id="pin-boton" aria-label="Entrar">
+          <svg class="ico" width="26" height="26"><use href="#i-check"/></svg></button>
+      </div>
+    </form>
+    <button id="pin-olvide" class="boton-enlace enlace-acento" type="button">Olvidé mi PIN · cerrar sesión</button>
   </section>
 
   <!-- ============ PRINCIPAL ============ -->
-  <section id="pantalla-principal" class="pantalla" hidden>
+  <section id="pantalla-principal" class="pantalla con-barra" hidden>
     <header class="cabecera">
-      <h1>Varela Automation</h1>
-      <div class="conexion" aria-live="polite">
-        <span id="conexion-punto" class="punto punto-rojo"></span>
-        <span id="conexion-texto">Sin conexión</span>
+      <div class="cabecera-texto">
+        <div class="conexion" aria-live="polite">
+          <span id="conexion-punto" class="punto punto-rojo"></span>
+          <span id="conexion-texto">Sin conexión</span>
+        </div>
+        <div id="titulo-caja" class="titulo-fila">
+          <h1 id="titulo-inicio" class="titulo">Mis dispositivos</h1>
+          <button id="editar-titulo" class="icono-mini" type="button" aria-label="Cambiar el título">
+            <svg class="ico" width="16" height="16"><use href="#i-lapiz"/></svg></button>
+        </div>
+        <form id="form-titulo" class="titulo-fila" hidden novalidate>
+          <input id="titulo-campo" class="campo campo-titulo" type="text" maxlength="30" aria-label="Título">
+          <button class="icono-boton acento" type="submit" aria-label="Guardar título">
+            <svg class="ico" width="20" height="20"><use href="#i-check"/></svg></button>
+        </form>
       </div>
+      <button id="bloquear" class="icono-boton" type="button" aria-label="Bloquear app" title="Bloquear (pide el PIN otra vez)">
+        <svg class="ico" width="20" height="20"><use href="#i-candado"/></svg>
+      </button>
     </header>
 
-    <!-- Sin portones: invitación a agregar uno -->
+    <!-- Sin portones -->
     <div id="sin-portones" class="tarjeta vacio" hidden>
-      <h2>Aún no tienes portones</h2>
+      <span class="logo-caja"><svg class="ico" width="30" height="30"><use href="#i-porton"/></svg></span>
+      <h2>Aún no tienes dispositivos</h2>
       <p class="texto-suave">Si compraste un equipo, escribe el código de activación que viene con él.
         Si alguien te invitó, escribe el código que te envió.</p>
-      <button class="boton boton-primario" type="button" data-ir="pantalla-agregar">Agregar portón</button>
+      <button class="boton boton-primario" type="button" data-ir="pantalla-agregar">Agregar dispositivo</button>
     </div>
 
-    <div id="con-portones" class="con-portones" hidden>
-      <label id="selector-porton-caja" class="selector-porton" hidden>
-        <span class="texto-suave">Portón</span>
-        <select id="selector-porton" class="campo"></select>
-      </label>
+    <div id="con-portones" class="columna" hidden>
+      <!-- Por compatibilidad: selector oculto (las tarjetas de abajo lo reemplazan) -->
+      <select id="selector-porton" hidden aria-hidden="true"></select>
+      <span id="selector-porton-caja" hidden></span>
 
-      <div class="tarjeta estado-tarjeta">
-        <div>
-          <span id="porton-nombre" class="texto-suave">Estado del portón</span>
-          <small id="dispositivo-texto" class="dispositivo-texto texto-suave"></small>
+      <article class="tarjeta tarjeta-porton">
+        <div class="porton-cabeza">
+          <div>
+            <h2 id="porton-nombre" class="porton-titulo">Portón</h2>
+            <span class="linea-estado"><span id="disp-punto" class="punto punto-gris"></span>
+              <small id="dispositivo-texto" class="texto-suave"></small></span>
+          </div>
+          <strong id="estado-texto" class="pastilla estado-desconocido">Desconocido</strong>
         </div>
-        <strong id="estado-texto" class="estado estado-desconocido">Desconocido</strong>
-      </div>
 
-      <div class="zona-boton">
         <button id="boton-abrir" class="boton-abrir" type="button" disabled>
           <span class="anillo" aria-hidden="true"></span>
           <span class="boton-contenido">
-            <svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true" fill="none"
-                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <path d="M3 4v17M21 4v17M7 7v12M11 7v12M15 7v12M19 7v12M3 9h18M3 17h18"/>
-            </svg>
+            <svg class="ico" width="40" height="40" aria-hidden="true"><use href="#i-porton"/></svg>
             <span class="boton-titulo">Abrir portón</span>
             <small id="boton-ayuda">Mantén presionado 1 segundo</small>
           </span>
         </button>
-        <p id="ultimo-resultado" class="texto-suave resultado" aria-live="polite"></p>
-      </div>
-    </div>
+        <p id="ultimo-resultado" class="resultado" aria-live="polite"></p>
+        <p id="ultima-apertura" class="texto-suave chico centrado"></p>
+      </article>
 
-    <nav class="menu menu-4">
-      <button id="ir-historial" class="boton boton-secundario" type="button">Historial</button>
-      <button id="ir-porton" class="boton boton-secundario" type="button">Portón</button>
-      <button id="ir-cuenta" class="boton boton-secundario" type="button">Cuenta</button>
-      <button id="bloquear" class="boton boton-secundario" type="button">Bloquear</button>
-    </nav>
+      <div id="otros-portones" class="columna-chica"></div>
+    </div>
   </section>
 
   <!-- ============ HISTORIAL ============ -->
-  <section id="pantalla-historial" class="pantalla" hidden>
+  <section id="pantalla-historial" class="pantalla con-barra" hidden>
     <header class="cabecera">
-      <button class="volver" type="button" data-volver>← Volver</button>
-      <h1>Historial</h1>
+      <div class="cabecera-texto">
+        <h1 class="titulo">Historial</h1>
+        <span id="historial-de" class="texto-suave chico"></span>
+      </div>
     </header>
-    <p class="texto-suave">Últimas 50 aperturas de este portón (las ven todos sus miembros).</p>
-    <ul id="lista-historial" class="lista-historial"></ul>
+    <div class="filtros" role="group" aria-label="Filtrar historial">
+      <button class="filtro activo" type="button" data-filtro="todo">Todo</button>
+      <button class="filtro" type="button" data-filtro="ok">Aperturas</button>
+      <button class="filtro" type="button" data-filtro="error">Fallidas</button>
+    </div>
+    <div id="lista-historial" class="columna-chica"></div>
     <p id="historial-vacio" class="texto-suave centrado">Aún no hay aperturas registradas.</p>
   </section>
 
-  <!-- ============ MI PORTÓN (personas e invitaciones) ============ -->
-  <section id="pantalla-porton" class="pantalla" hidden>
+  <!-- ============ PERSONAS (nombre, personas e invitaciones) ============ -->
+  <section id="pantalla-porton" class="pantalla con-barra" hidden>
     <header class="cabecera">
-      <button class="volver" type="button" data-volver>← Volver</button>
-      <h1>Portón</h1>
+      <div class="cabecera-texto">
+        <h1 class="titulo">Personas</h1>
+        <span id="personas-de" class="texto-suave chico"></span>
+      </div>
     </header>
 
     <div id="porton-sin" class="tarjeta" hidden>
-      <p class="texto-suave">No tienes un portón seleccionado.</p>
+      <p class="texto-suave">No tienes un dispositivo seleccionado.</p>
     </div>
 
     <div id="porton-con" class="columna">
-      <form id="form-nombre" class="tarjeta formulario">
-        <label>Nombre del portón
-          <span class="campo-con-boton">
-            <input id="porton-nombre-campo" class="campo" type="text" maxlength="40" required>
-            <button id="guardar-nombre" class="boton-mini" type="submit">Guardar</button>
-          </span>
-        </label>
-        <small id="porton-rol" class="texto-suave"></small>
-      </form>
-
-      <div class="tarjeta formulario">
-        <h2>Personas con acceso</h2>
-        <ul id="lista-miembros" class="lista-simple"></ul>
+      <div class="tarjeta lista-tarjeta">
+        <ul id="lista-miembros" class="lista-personas"></ul>
       </div>
 
       <div id="caja-invitar" class="tarjeta formulario">
-        <h2>Invitar a alguien</h2>
-        <p class="texto-suave">Crea un código de un solo uso, válido por 24 horas, y envíaselo a la persona.
-          Ella lo escribe en "Agregar portón" desde su propia cuenta.</p>
+        <div>
+          <h2>Invitar a alguien</h2>
+          <p class="texto-suave chico">Crea un código de un solo uso, válido por 24 horas. La persona lo
+            escribe en "Agregar dispositivo" desde su propia cuenta.</p>
+        </div>
         <button id="crear-invitacion" class="boton boton-primario" type="button">Crear código de invitación</button>
         <div id="invitacion-nueva" class="codigo-caja" hidden>
-          <span class="texto-suave">Código de invitación</span>
           <strong id="invitacion-codigo" class="codigo-grande"></strong>
           <div class="fila">
             <button id="copiar-invitacion" class="boton boton-secundario" type="button">Copiar</button>
-            <button id="compartir-invitacion" class="boton boton-secundario" type="button">Compartir</button>
+            <button id="compartir-invitacion" class="boton boton-primario" type="button">Compartir</button>
           </div>
         </div>
         <h3 class="texto-suave">Invitaciones pendientes</h3>
         <ul id="lista-invitaciones" class="lista-simple"></ul>
       </div>
 
+      <form id="form-nombre" class="tarjeta formulario" novalidate>
+        <label>Nombre del dispositivo
+          <span class="campo-con-boton">
+            <input id="porton-nombre-campo" class="campo" type="text" maxlength="40">
+            <button id="guardar-nombre" class="boton-mini" type="submit">Guardar</button>
+          </span>
+          <span id="err-nombre" class="error-campo" hidden></span>
+        </label>
+        <small id="porton-rol" class="texto-suave"></small>
+      </form>
+
       <div id="caja-salir" class="tarjeta formulario">
-        <button id="salir-porton" class="boton boton-peligro" type="button">Salir de este portón</button>
+        <button id="salir-porton" class="boton boton-peligro" type="button">Salir de este dispositivo</button>
       </div>
     </div>
 
-    <button class="boton boton-secundario" type="button" data-ir="pantalla-agregar">Agregar otro portón</button>
+    <button class="fila-enlace tarjeta" type="button" data-ir="pantalla-agregar">
+      <svg class="ico suave" width="20" height="20"><use href="#i-mas"/></svg>
+      <span>Agregar otro dispositivo</span>
+      <svg class="ico suave" width="16" height="16"><use href="#i-flecha"/></svg>
+    </button>
   </section>
 
-  <!-- ============ AGREGAR PORTÓN (activar código) ============ -->
+  <!-- ============ AGREGAR (activar código) ============ -->
   <section id="pantalla-agregar" class="pantalla" hidden>
     <header class="cabecera">
-      <button class="volver" type="button" data-volver>← Volver</button>
-      <h1>Agregar portón</h1>
+      <button class="volver" type="button" data-volver>
+        <svg class="ico" width="20" height="20"><use href="#i-atras"/></svg> Volver</button>
     </header>
-    <form id="form-codigo" class="tarjeta formulario" autocomplete="off">
-      <label>Código de activación o de invitación
+    <div class="cabecera-texto">
+      <h1 class="titulo">Agregar dispositivo</h1>
+      <span class="texto-suave chico">Con un código de activación o de invitación.</span>
+    </div>
+    <form id="form-codigo" class="tarjeta formulario" autocomplete="off" novalidate>
+      <label>Código
         <input id="codigo-campo" class="campo campo-codigo" type="text" placeholder="VA-XXXX-XXXX"
-               autocapitalize="characters" spellcheck="false" required>
+               autocapitalize="characters" spellcheck="false">
       </label>
-      <p class="texto-suave">El código de activación viene con el equipo. El de invitación te lo envía
-        el dueño del portón.</p>
+      <p class="texto-suave chico">El código de activación viene con el equipo. El de invitación te lo envía
+        el dueño del dispositivo.</p>
       <p id="codigo-error" class="error" role="alert"></p>
       <button id="codigo-boton" class="boton boton-primario" type="submit">Activar</button>
     </form>
   </section>
 
   <!-- ============ CUENTA ============ -->
-  <section id="pantalla-cuenta" class="pantalla" hidden>
+  <section id="pantalla-cuenta" class="pantalla con-barra" hidden>
     <header class="cabecera">
-      <button class="volver" type="button" data-volver>← Volver</button>
-      <h1>Cuenta</h1>
+      <h1 class="titulo">Cuenta</h1>
     </header>
 
-    <div class="tarjeta formulario">
-      <div>
-        <span class="texto-suave">Sesión iniciada como</span><br>
+    <div class="tarjeta perfil">
+      <span id="cuenta-inicial" class="avatar grande">?</span>
+      <div class="perfil-texto">
         <strong id="cuenta-correo"></strong>
-      </div>
-      <div>
-        <span class="texto-suave">Tu código de usuario (UID)</span>
-        <div class="campo-con-boton">
-          <code id="cuenta-uid" class="uid"></code>
-          <button id="copiar-uid" class="boton-mini" type="button">Copiar</button>
-        </div>
+        <span class="texto-suave chico">Sesión iniciada en este teléfono</span>
       </div>
     </div>
-
-    <button id="ir-admin" class="boton boton-admin" type="button" hidden>Panel de administración</button>
 
     <div class="tarjeta formulario">
-      <button id="cambiar-pin" class="boton boton-secundario" type="button">Cambiar PIN</button>
-      <button id="cerrar-sesion" class="boton boton-peligro" type="button">Cerrar sesión</button>
+      <div class="titulo-con-icono">
+        <svg class="ico acento-txt" width="22" height="22"><use href="#i-candado"/></svg>
+        <h2>Bloquear ahora</h2>
+      </div>
+      <p class="texto-suave chico">Deja la app pidiendo tu PIN en este teléfono, sin cerrar tu sesión. Úsalo si
+        le prestas el teléfono a alguien. También se bloquea sola tras 5 minutos en segundo plano.</p>
+      <button id="bloquear-cuenta" class="boton boton-secundario" type="button">Bloquear</button>
     </div>
+
+    <div class="tarjeta lista-tarjeta">
+      <button id="ir-admin" class="fila-lista" type="button" hidden>
+        <svg class="ico acento-txt" width="20" height="20"><use href="#i-escudo"/></svg>
+        <span>Panel de administración</span>
+        <span class="insignia">SOLO TÚ</span>
+      </button>
+      <button id="cambiar-pin" class="fila-lista" type="button">
+        <svg class="ico suave" width="20" height="20"><use href="#i-candado"/></svg>
+        <span>Cambiar PIN</span>
+        <svg class="ico suave" width="16" height="16"><use href="#i-flecha"/></svg>
+      </button>
+      <button id="copiar-uid" class="fila-lista" type="button">
+        <svg class="ico suave" width="20" height="20"><use href="#i-usuario"/></svg>
+        <span>Copiar mi código de usuario</span>
+        <code id="cuenta-uid" class="uid-corto"></code>
+      </button>
+      <button id="cerrar-sesion" class="fila-lista peligro" type="button">
+        <svg class="ico" width="20" height="20"><use href="#i-atras"/></svg>
+        <span>Cerrar sesión</span>
+      </button>
+    </div>
+
+    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v1.6</p>
   </section>
 
   <!-- ============ ADMINISTRACIÓN ============ -->
   <section id="pantalla-admin" class="pantalla" hidden>
     <header class="cabecera">
-      <button class="volver" type="button" data-volver-a="pantalla-cuenta">← Volver</button>
-      <h1>Administración</h1>
+      <button class="volver" type="button" data-volver-a="pantalla-cuenta">
+        <svg class="ico" width="20" height="20"><use href="#i-atras"/></svg> Cuenta</button>
+      <span class="insignia">SOLO TÚ</span>
     </header>
+    <div class="cabecera-texto">
+      <h1 class="titulo">Administración</h1>
+      <span class="texto-suave chico">Crea equipos nuevos y revisa todos los clientes.</span>
+    </div>
 
-    <form id="form-nuevo-porton" class="tarjeta formulario" autocomplete="off">
-      <h2>Nuevo portón</h2>
+    <div class="cifras">
+      <div class="cifra"><strong id="cifra-total">0</strong><span>Equipos</span></div>
+      <div class="cifra"><strong id="cifra-activos">0</strong><span>Activados</span></div>
+      <div class="cifra"><strong id="cifra-linea">0</strong><span>En línea</span></div>
+    </div>
+
+    <form id="form-nuevo-porton" class="tarjeta formulario" autocomplete="off" novalidate>
+      <h2>Nuevo dispositivo</h2>
       <label>Nombre (el cliente lo puede cambiar después)
-        <input id="nuevo-nombre" class="campo" type="text" maxlength="40" value="Portón" required>
+        <input id="nuevo-nombre" class="campo" type="text" maxlength="40" value="Portón">
       </label>
       <p id="admin-error" class="error" role="alert"></p>
-      <button id="nuevo-boton" class="boton boton-primario" type="submit">Crear portón</button>
+      <button id="nuevo-boton" class="boton boton-primario" type="submit">Crear dispositivo</button>
     </form>
 
     <div id="admin-resultado" class="tarjeta formulario resaltado" hidden>
-      <h2>✅ Portón creado</h2>
-      <p class="texto-suave">Código para el cliente (entrégaselo con el equipo):</p>
-      <strong id="res-codigo" class="codigo-grande"></strong>
-      <p class="texto-suave">Datos para cargar en el ESP32:</p>
+      <div class="titulo-con-icono">
+        <svg class="ico acento-txt" width="22" height="22"><use href="#i-check"/></svg>
+        <h2>Dispositivo creado</h2>
+      </div>
+      <p class="texto-suave chico">Código para el cliente (entrégaselo con el equipo):</p>
+      <div class="codigo-caja"><strong id="res-codigo" class="codigo-grande"></strong></div>
+      <p class="texto-suave chico">Datos para cargar en el ESP32:</p>
       <pre id="res-esp32" class="bloque-datos"></pre>
       <button id="copiar-esp32" class="boton boton-secundario" type="button">Copiar datos del ESP32</button>
     </div>
 
-    <div class="tarjeta formulario">
-      <h2>Todos los portones</h2>
+    <div class="columna-chica">
+      <h2 class="subtitulo">Todos los dispositivos</h2>
       <ul id="lista-admin" class="lista-admin"></ul>
-      <p id="admin-vacio" class="texto-suave">Aún no hay portones.</p>
+      <p id="admin-vacio" class="texto-suave">Aún no hay dispositivos.</p>
     </div>
   </section>
+
+  <!-- ============ BARRA DE ABAJO ============ -->
+  <nav id="barra" class="barra" aria-label="Menú principal" hidden>
+    <button id="ir-inicio" class="barra-item" type="button" data-pantalla="pantalla-principal">
+      <svg class="ico" width="22" height="22"><use href="#i-casa"/></svg>Inicio</button>
+    <button id="ir-historial" class="barra-item" type="button" data-pantalla="pantalla-historial">
+      <svg class="ico" width="22" height="22"><use href="#i-reloj"/></svg>Historial</button>
+    <button id="ir-porton" class="barra-item" type="button" data-pantalla="pantalla-porton">
+      <svg class="ico" width="22" height="22"><use href="#i-personas"/></svg>Personas</button>
+    <button id="ir-cuenta" class="barra-item" type="button" data-pantalla="pantalla-cuenta">
+      <svg class="ico" width="22" height="22"><use href="#i-usuario"/></svg>Cuenta</button>
+  </nav>
 
   <noscript>Esta app necesita JavaScript activado.</noscript>
 </body>
