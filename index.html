@@ -35,22 +35,26 @@
     </div>
   </section>
 
-  <!-- ============ INICIO DE SESIÓN ============ -->
+  <!-- ============ INICIO DE SESIÓN / CREAR CUENTA ============ -->
   <section id="pantalla-login" class="pantalla pantalla-centrada" hidden>
     <div class="tarjeta tarjeta-pin">
       <img src="icons/icon-192.png" alt="" class="logo">
       <p class="marca">Varela Automation</p>
-      <h1>Iniciar sesión</h1>
+      <h1 id="login-titulo">Iniciar sesión</h1>
       <form id="form-login" class="formulario formulario-login" autocomplete="on">
         <label>Correo
           <input id="login-correo" class="campo" type="email" autocomplete="username" required>
         </label>
         <label>Contraseña
-          <input id="login-clave" class="campo" type="password" autocomplete="current-password" required>
+          <input id="login-clave" class="campo" type="password" autocomplete="current-password" minlength="6" required>
+        </label>
+        <label id="login-clave2-caja" hidden>Repite la contraseña
+          <input id="login-clave2" class="campo" type="password" autocomplete="new-password" minlength="6">
         </label>
         <p id="login-error" class="error" role="alert"></p>
         <button id="login-boton" class="boton boton-primario" type="submit">Entrar</button>
         <button id="olvide-clave" class="boton-enlace" type="button">Olvidé mi contraseña</button>
+        <button id="cambiar-modo-login" class="boton-enlace" type="button">¿No tienes cuenta? Crear cuenta</button>
       </form>
     </div>
   </section>
@@ -83,36 +87,47 @@
       </div>
     </header>
 
-    <label id="selector-porton-caja" class="selector-porton" hidden>
-      <span class="texto-suave">Portón</span>
-      <select id="selector-porton" class="campo"></select>
-    </label>
+    <!-- Sin portones: invitación a agregar uno -->
+    <div id="sin-portones" class="tarjeta vacio" hidden>
+      <h2>Aún no tienes portones</h2>
+      <p class="texto-suave">Si compraste un equipo, escribe el código de activación que viene con él.
+        Si alguien te invitó, escribe el código que te envió.</p>
+      <button class="boton boton-primario" type="button" data-ir="pantalla-agregar">Agregar portón</button>
+    </div>
 
-    <div class="tarjeta estado-tarjeta">
-      <div>
-        <span id="porton-nombre" class="texto-suave">Estado del portón</span>
-        <small id="dispositivo-texto" class="dispositivo-texto texto-suave"></small>
+    <div id="con-portones" class="con-portones" hidden>
+      <label id="selector-porton-caja" class="selector-porton" hidden>
+        <span class="texto-suave">Portón</span>
+        <select id="selector-porton" class="campo"></select>
+      </label>
+
+      <div class="tarjeta estado-tarjeta">
+        <div>
+          <span id="porton-nombre" class="texto-suave">Estado del portón</span>
+          <small id="dispositivo-texto" class="dispositivo-texto texto-suave"></small>
+        </div>
+        <strong id="estado-texto" class="estado estado-desconocido">Desconocido</strong>
       </div>
-      <strong id="estado-texto" class="estado estado-desconocido">Desconocido</strong>
+
+      <div class="zona-boton">
+        <button id="boton-abrir" class="boton-abrir" type="button" disabled>
+          <span class="anillo" aria-hidden="true"></span>
+          <span class="boton-contenido">
+            <svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true" fill="none"
+                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M3 4v17M21 4v17M7 7v12M11 7v12M15 7v12M19 7v12M3 9h18M3 17h18"/>
+            </svg>
+            <span class="boton-titulo">Abrir portón</span>
+            <small id="boton-ayuda">Mantén presionado 1 segundo</small>
+          </span>
+        </button>
+        <p id="ultimo-resultado" class="texto-suave resultado" aria-live="polite"></p>
+      </div>
     </div>
 
-    <div class="zona-boton">
-      <button id="boton-abrir" class="boton-abrir" type="button" disabled>
-        <span class="anillo" aria-hidden="true"></span>
-        <span class="boton-contenido">
-          <svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true" fill="none"
-               stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-            <path d="M3 4v17M21 4v17M7 7v12M11 7v12M15 7v12M19 7v12M3 9h18M3 17h18"/>
-          </svg>
-          <span class="boton-titulo">Abrir portón</span>
-          <small id="boton-ayuda">Mantén presionado 1 segundo</small>
-        </span>
-      </button>
-      <p id="ultimo-resultado" class="texto-suave resultado" aria-live="polite"></p>
-    </div>
-
-    <nav class="menu">
+    <nav class="menu menu-4">
       <button id="ir-historial" class="boton boton-secundario" type="button">Historial</button>
+      <button id="ir-porton" class="boton boton-secundario" type="button">Portón</button>
       <button id="ir-cuenta" class="boton boton-secundario" type="button">Cuenta</button>
       <button id="bloquear" class="boton boton-secundario" type="button">Bloquear</button>
     </nav>
@@ -127,6 +142,76 @@
     <p class="texto-suave">Últimas 50 aperturas de este portón (las ven todos sus miembros).</p>
     <ul id="lista-historial" class="lista-historial"></ul>
     <p id="historial-vacio" class="texto-suave centrado">Aún no hay aperturas registradas.</p>
+  </section>
+
+  <!-- ============ MI PORTÓN (personas e invitaciones) ============ -->
+  <section id="pantalla-porton" class="pantalla" hidden>
+    <header class="cabecera">
+      <button class="volver" type="button" data-volver>← Volver</button>
+      <h1>Portón</h1>
+    </header>
+
+    <div id="porton-sin" class="tarjeta" hidden>
+      <p class="texto-suave">No tienes un portón seleccionado.</p>
+    </div>
+
+    <div id="porton-con" class="columna">
+      <form id="form-nombre" class="tarjeta formulario">
+        <label>Nombre del portón
+          <span class="campo-con-boton">
+            <input id="porton-nombre-campo" class="campo" type="text" maxlength="40" required>
+            <button id="guardar-nombre" class="boton-mini" type="submit">Guardar</button>
+          </span>
+        </label>
+        <small id="porton-rol" class="texto-suave"></small>
+      </form>
+
+      <div class="tarjeta formulario">
+        <h2>Personas con acceso</h2>
+        <ul id="lista-miembros" class="lista-simple"></ul>
+      </div>
+
+      <div id="caja-invitar" class="tarjeta formulario">
+        <h2>Invitar a alguien</h2>
+        <p class="texto-suave">Crea un código de un solo uso, válido por 24 horas, y envíaselo a la persona.
+          Ella lo escribe en "Agregar portón" desde su propia cuenta.</p>
+        <button id="crear-invitacion" class="boton boton-primario" type="button">Crear código de invitación</button>
+        <div id="invitacion-nueva" class="codigo-caja" hidden>
+          <span class="texto-suave">Código de invitación</span>
+          <strong id="invitacion-codigo" class="codigo-grande"></strong>
+          <div class="fila">
+            <button id="copiar-invitacion" class="boton boton-secundario" type="button">Copiar</button>
+            <button id="compartir-invitacion" class="boton boton-secundario" type="button">Compartir</button>
+          </div>
+        </div>
+        <h3 class="texto-suave">Invitaciones pendientes</h3>
+        <ul id="lista-invitaciones" class="lista-simple"></ul>
+      </div>
+
+      <div id="caja-salir" class="tarjeta formulario">
+        <button id="salir-porton" class="boton boton-peligro" type="button">Salir de este portón</button>
+      </div>
+    </div>
+
+    <button class="boton boton-secundario" type="button" data-ir="pantalla-agregar">Agregar otro portón</button>
+  </section>
+
+  <!-- ============ AGREGAR PORTÓN (activar código) ============ -->
+  <section id="pantalla-agregar" class="pantalla" hidden>
+    <header class="cabecera">
+      <button class="volver" type="button" data-volver>← Volver</button>
+      <h1>Agregar portón</h1>
+    </header>
+    <form id="form-codigo" class="tarjeta formulario" autocomplete="off">
+      <label>Código de activación o de invitación
+        <input id="codigo-campo" class="campo campo-codigo" type="text" placeholder="VA-XXXX-XXXX"
+               autocapitalize="characters" spellcheck="false" required>
+      </label>
+      <p class="texto-suave">El código de activación viene con el equipo. El de invitación te lo envía
+        el dueño del portón.</p>
+      <p id="codigo-error" class="error" role="alert"></p>
+      <button id="codigo-boton" class="boton boton-primario" type="submit">Activar</button>
+    </form>
   </section>
 
   <!-- ============ CUENTA ============ -->
@@ -147,13 +232,46 @@
           <code id="cuenta-uid" class="uid"></code>
           <button id="copiar-uid" class="boton-mini" type="button">Copiar</button>
         </div>
-        <small class="texto-suave">Se usa para darte acceso a un portón en Firebase.</small>
       </div>
     </div>
+
+    <button id="ir-admin" class="boton boton-admin" type="button" hidden>Panel de administración</button>
 
     <div class="tarjeta formulario">
       <button id="cambiar-pin" class="boton boton-secundario" type="button">Cambiar PIN</button>
       <button id="cerrar-sesion" class="boton boton-peligro" type="button">Cerrar sesión</button>
+    </div>
+  </section>
+
+  <!-- ============ ADMINISTRACIÓN ============ -->
+  <section id="pantalla-admin" class="pantalla" hidden>
+    <header class="cabecera">
+      <button class="volver" type="button" data-volver-a="pantalla-cuenta">← Volver</button>
+      <h1>Administración</h1>
+    </header>
+
+    <form id="form-nuevo-porton" class="tarjeta formulario" autocomplete="off">
+      <h2>Nuevo portón</h2>
+      <label>Nombre (el cliente lo puede cambiar después)
+        <input id="nuevo-nombre" class="campo" type="text" maxlength="40" value="Portón" required>
+      </label>
+      <p id="admin-error" class="error" role="alert"></p>
+      <button id="nuevo-boton" class="boton boton-primario" type="submit">Crear portón</button>
+    </form>
+
+    <div id="admin-resultado" class="tarjeta formulario resaltado" hidden>
+      <h2>✅ Portón creado</h2>
+      <p class="texto-suave">Código para el cliente (entrégaselo con el equipo):</p>
+      <strong id="res-codigo" class="codigo-grande"></strong>
+      <p class="texto-suave">Datos para cargar en el ESP32:</p>
+      <pre id="res-esp32" class="bloque-datos"></pre>
+      <button id="copiar-esp32" class="boton boton-secundario" type="button">Copiar datos del ESP32</button>
+    </div>
+
+    <div class="tarjeta formulario">
+      <h2>Todos los portones</h2>
+      <ul id="lista-admin" class="lista-admin"></ul>
+      <p id="admin-vacio" class="texto-suave">Aún no hay portones.</p>
     </div>
   </section>
 

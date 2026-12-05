@@ -244,3 +244,39 @@ code { background: #0c0e12; padding: 1px 5px; border-radius: 5px; font-size: .85
   font-size: .85rem; user-select: all;
 }
 select.campo { appearance: auto; }
+
+/* ===== Etapa 1.5 ===== */
+h2 { font-size: 1.1rem; margin: 0; }
+h3 { font-size: .95rem; margin: 6px 0 0; font-weight: 600; }
+.menu-4 { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.menu-4 .boton { font-size: .85rem; padding: 0 4px; }
+.con-portones { flex: 1; display: flex; flex-direction: column; gap: 18px; }
+.vacio { display: flex; flex-direction: column; gap: 10px; margin: auto 0; text-align: center; }
+.campo-codigo { text-transform: uppercase; letter-spacing: .12em; font-size: 1.3rem; text-align: center; }
+.codigo-caja {
+  display: flex; flex-direction: column; gap: 8px; align-items: center;
+  background: #0c0e12; border: 1px dashed var(--acento); border-radius: 12px; padding: 14px;
+}
+.codigo-grande { font-size: 1.6rem; letter-spacing: .12em; color: var(--acento); text-align: center; }
+.codigo-caja .fila { width: 100%; }
+.codigo-caja .boton { margin: 0; }
+.lista-simple, .lista-admin { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lista-simple li {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 10px 12px; background: #0c0e12; border-radius: 10px; font-size: .92rem; word-break: break-word;
+}
+.lista-admin li {
+  display: flex; flex-direction: column; gap: 6px; align-items: flex-start;
+  padding: 12px; background: #0c0e12; border-radius: 10px; font-size: .9rem;
+}
+.lista-admin .boton-mini { padding: 8px 12px; }
+.boton-mini-peligro { color: var(--rojo); padding: 8px 12px; white-space: nowrap; }
+.boton-admin { background: #1e1b4b; color: #c7d2fe; border: 1px solid #3730a3; }
+.resaltado { border-color: var(--acento); }
+.bloque-datos {
+  background: #0c0e12; border-radius: 10px; padding: 12px; margin: 0;
+  font-size: .78rem; white-space: pre-wrap; word-break: break-all;
+}
+
+.columna { display: flex; flex-direction: column; gap: 18px; }
+.columna[hidden] { display: none !important; }

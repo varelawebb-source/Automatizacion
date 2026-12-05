@@ -1,13 +1,16 @@
 /* =========================================================
-   Varela Automation — versión Firebase (Etapa 1)
+   Varela Automation — versión Firebase (Etapa 1.5)
+   Registro, activación por código, invitaciones y panel de administración.
    JavaScript puro con módulos. Sin frameworks ni build.
    ========================================================= */
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
-  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail,
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  signOut, sendPasswordResetEmail,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  getDatabase, ref, onValue, set, update, push, query, orderByChild, limitToLast, serverTimestamp,
+  getDatabase, ref, onValue, get, set, update, push, remove, query, orderByChild, limitToLast,
+  serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 import { firebaseConfig } from './firebase-config.js';
 
@@ -22,13 +25,15 @@ const SESION = 'varela.sesion';
 const BLOQUEO_MS = 3000;
 const MANTENER_MS = 1000;
 const CONFIRMACION_MS = 8000;
-const LATIDO_MAX_MS = 90000;            // si el ESP32 no da señal en 90 s, se considera desconectado
+const LATIDO_MAX_MS = 90000;
 const AUTOBLOQUEO_MS = 5 * 60 * 1000;
+const INVITACION_MS = 24 * 60 * 60 * 1000;
 const MAX_FALLOS_PIN = 5;
+const ALFABETO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I para no confundir
 
 const $ = (id) => document.getElementById(id);
 const PANTALLAS = ['pantalla-cargando', 'pantalla-login', 'pantalla-pin', 'pantalla-principal',
-  'pantalla-historial', 'pantalla-cuenta'];
+  'pantalla-historial', 'pantalla-porton', 'pantalla-agregar', 'pantalla-cuenta', 'pantalla-admin'];
 
 function leer(clave, porDefecto) {
   try { const v = localStorage.getItem(clave); return v === null ? porDefecto : JSON.parse(v); }
@@ -42,19 +47,25 @@ function guardar(clave, valor) {
 let auth = null;
 let db = null;
 let usuario = null;
+let esAdmin = false;
 let conectado = false;
-let desfaseServidor = 0;       // diferencia entre el reloj del celular y el de Firebase
-let portones = {};             // { id: true }
+let desfaseServidor = 0;
+let portones = {};
 let portonId = null;
-let estadoPorton = null;       // lo que publica el ESP32
-let desuscribirPorton = [];    // funciones para dejar de escuchar el portón anterior
+let datosPorton = { nombre: '', dueno: null, miembros: {}, invitaciones: {} };
+let estadoPorton = null;
+let desuscribirPorton = [];
 let desuscribirGeneral = [];
+let desuscribirAdmin = [];
 let bloqueoHasta = 0;
 let intervaloBloqueo = null;
 let esperandoId = null;
 let timerConfirmacion = null;
 let ocultoDesde = 0;
 let modoCrearPin = false;
+let modoRegistro = false;
+
+const ahoraServidor = () => Date.now() + desfaseServidor;
 
 // =========================================================
 // INICIO
@@ -107,24 +118,40 @@ function registrarServiceWorker() {
 }
 
 function mostrar(id) {
+  ocultarAviso(); // al cambiar de pantalla, el aviso anterior ya no aplica
   for (const p of PANTALLAS) $(p).hidden = p !== id;
   window.scrollTo(0, 0);
 }
 
 function conectarEventos() {
-  $('form-login').addEventListener('submit', iniciarSesion);
+  $('form-login').addEventListener('submit', enviarLogin);
   $('olvide-clave').addEventListener('click', olvideClave);
+  $('cambiar-modo-login').addEventListener('click', () => ponerModoRegistro(!modoRegistro));
   $('form-pin').addEventListener('submit', enviarPin);
   $('ir-historial').addEventListener('click', () => mostrar('pantalla-historial'));
+  $('ir-porton').addEventListener('click', abrirPantallaPorton);
   $('ir-cuenta').addEventListener('click', abrirCuenta);
+  $('ir-admin').addEventListener('click', abrirAdmin);
   $('bloquear').addEventListener('click', bloquearApp);
   document.querySelectorAll('[data-volver]').forEach((b) =>
     b.addEventListener('click', () => mostrar('pantalla-principal')));
+  document.querySelectorAll('[data-volver-a]').forEach((b) =>
+    b.addEventListener('click', () => { detenerAdmin(); mostrar(b.dataset.volverA); }));
+  document.querySelectorAll('[data-ir]').forEach((b) =>
+    b.addEventListener('click', () => abrirAgregar()));
   $('cambiar-pin').addEventListener('click', cambiarPin);
   $('cerrar-sesion').addEventListener('click', cerrarSesion);
-  $('copiar-uid').addEventListener('click', copiarUid);
+  $('copiar-uid').addEventListener('click', (e) => copiar(usuario.uid, e.target));
   $('aviso-cerrar').addEventListener('click', ocultarAviso);
   $('selector-porton').addEventListener('change', (e) => seleccionarPorton(e.target.value));
+  $('form-codigo').addEventListener('submit', activarCodigo);
+  $('form-nombre').addEventListener('submit', guardarNombre);
+  $('crear-invitacion').addEventListener('click', crearInvitacion);
+  $('copiar-invitacion').addEventListener('click', (e) => copiar($('invitacion-codigo').textContent, e.target));
+  $('compartir-invitacion').addEventListener('click', compartirInvitacion);
+  $('salir-porton').addEventListener('click', salirDelPorton);
+  $('form-nuevo-porton').addEventListener('submit', crearPortonAdmin);
+  $('copiar-esp32').addEventListener('click', (e) => copiar($('res-esp32').textContent, e.target));
 
   window.addEventListener('online', () => { actualizarSinInternet(); actualizarBoton(); });
   window.addEventListener('offline', () => { actualizarSinInternet(); actualizarBoton(); });
@@ -135,22 +162,45 @@ function conectarEventos() {
              sessionStorage.getItem(SESION) === 'ok') bloquearApp();
   });
 
-  // Revisa cada 5 s si el ESP32 sigue dando señal de vida
   setInterval(pintarEstado, 5000);
-
   configurarBotonAbrir();
 }
 
 // =========================================================
-// INICIO DE SESIÓN (Firebase Authentication)
+// INICIO DE SESIÓN Y REGISTRO
 // =========================================================
-async function iniciarSesion(ev) {
-  ev.preventDefault();
+function ponerModoRegistro(registro) {
+  modoRegistro = registro;
+  $('login-titulo').textContent = registro ? 'Crear cuenta' : 'Iniciar sesión';
+  $('login-boton').textContent = registro ? 'Crear cuenta' : 'Entrar';
+  $('login-clave2-caja').hidden = !registro;
+  $('login-clave2').required = registro;
+  $('olvide-clave').hidden = registro;
+  $('login-clave').autocomplete = registro ? 'new-password' : 'current-password';
+  $('cambiar-modo-login').textContent = registro
+    ? '¿Ya tienes cuenta? Iniciar sesión'
+    : '¿No tienes cuenta? Crear cuenta';
   $('login-error').textContent = '';
+}
+
+async function enviarLogin(ev) {
+  ev.preventDefault();
+  const correo = $('login-correo').value.trim();
+  const clave = $('login-clave').value;
+  $('login-error').textContent = '';
+
+  if (modoRegistro) {
+    if (clave.length < 6) { $('login-error').textContent = 'La contraseña debe tener al menos 6 caracteres.'; return; }
+    if (clave !== $('login-clave2').value) { $('login-error').textContent = 'Las contraseñas no coinciden.'; return; }
+  }
+
   $('login-boton').disabled = true;
   try {
-    await signInWithEmailAndPassword(auth, $('login-correo').value.trim(), $('login-clave').value);
+    if (modoRegistro) await createUserWithEmailAndPassword(auth, correo, clave);
+    else await signInWithEmailAndPassword(auth, correo, clave);
     $('login-clave').value = '';
+    $('login-clave2').value = '';
+    ponerModoRegistro(false);
   } catch (e) {
     $('login-error').textContent = traducirErrorAuth(e);
   } finally {
@@ -173,27 +223,28 @@ function traducirErrorAuth(e) {
   const c = e && e.code ? e.code : '';
   if (c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found'))
     return 'Correo o contraseña incorrectos.';
+  if (c.includes('email-already-in-use')) return 'Ya existe una cuenta con ese correo. Inicia sesión.';
+  if (c.includes('weak-password')) return 'La contraseña es muy débil (mínimo 6 caracteres).';
   if (c.includes('invalid-email')) return 'El correo no tiene un formato válido.';
   if (c.includes('too-many-requests')) return 'Demasiados intentos. Espera unos minutos.';
   if (c.includes('network-request-failed')) return 'Sin conexión a internet.';
   if (c.includes('unauthorized-domain'))
-    return 'Este sitio no está autorizado en Firebase (Authentication → Settings → Authorized domains).';
+    return 'Este sitio no está autorizado en Firebase (Authentication → Configuración → Dominios autorizados).';
+  if (c.includes('admin-restricted-operation'))
+    return 'Firebase no permite crear cuentas nuevas: actívalo en Authentication → Configuración → Acciones del usuario.';
   if (c.includes('operation-not-allowed')) return 'Activa "Correo/contraseña" en Firebase Authentication.';
-  return 'No se pudo iniciar sesión: ' + (e.message || c);
+  return 'No se pudo completar: ' + (e.message || c);
 }
 
 async function cerrarSesion() {
   if (!confirm('¿Cerrar sesión en este celular? Tendrás que volver a escribir tu correo y contraseña.')) return;
-  localStorage.removeItem(CLAVES.pinHash);
-  localStorage.removeItem(CLAVES.pinSalt);
-  localStorage.removeItem(CLAVES.intentos);
-  localStorage.removeItem(CLAVES.ultimoPorton);
+  Object.values(CLAVES).forEach((c) => localStorage.removeItem(c));
   sessionStorage.removeItem(SESION);
   await signOut(auth);
 }
 
 // =========================================================
-// PIN local (bloqueo rápido del celular)
+// PIN local
 // =========================================================
 function aHex(bytes) { return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''); }
 
@@ -280,16 +331,18 @@ function entrar() {
   mostrar('pantalla-principal');
   detenerTodo();
 
-  // ¿Estamos conectados a Firebase?
   desuscribirGeneral.push(onValue(ref(db, '.info/connected'), (s) => {
     conectado = s.val() === true;
     pintarConexion();
   }));
-  // Diferencia de reloj con el servidor (para saber si el ESP32 está en línea)
   desuscribirGeneral.push(onValue(ref(db, '.info/serverTimeOffset'), (s) => {
     desfaseServidor = s.val() || 0;
   }));
-  // Portones a los que tiene acceso este usuario
+  // ¿Es administradora? (Las reglas de Firebase deciden; esto solo muestra u oculta el botón.)
+  desuscribirGeneral.push(onValue(ref(db, `admins/${usuario.uid}`), (s) => {
+    esAdmin = s.val() === true;
+    $('ir-admin').hidden = !esAdmin;
+  }, () => { esAdmin = false; $('ir-admin').hidden = true; }));
   desuscribirGeneral.push(onValue(ref(db, `usuarios/${usuario.uid}/portones`), (s) => {
     portones = s.val() || {};
     pintarSelector();
@@ -299,37 +352,40 @@ function entrar() {
 function detenerTodo() {
   desuscribirGeneral.forEach((f) => f());
   desuscribirGeneral = [];
+  detenerAdmin();
   dejarPorton();
   portones = {};
   portonId = null;
   conectado = false;
+  esAdmin = false;
 }
 
 function dejarPorton() {
   desuscribirPorton.forEach((f) => f());
   desuscribirPorton = [];
   estadoPorton = null;
+  datosPorton = { nombre: '', dueno: null, miembros: {}, invitaciones: {} };
 }
 
 function pintarSelector() {
   const ids = Object.keys(portones).filter((k) => portones[k]);
   const select = $('selector-porton');
   select.innerHTML = '';
+  $('sin-portones').hidden = ids.length > 0;
+  $('con-portones').hidden = ids.length === 0;
 
   if (ids.length === 0) {
     dejarPorton();
     portonId = null;
-    $('selector-porton-caja').hidden = true;
-    $('porton-nombre').textContent = 'Sin portones asignados';
-    mostrarAviso('Tu cuenta aún no tiene portones. En Cuenta encontrarás tu UID para darte acceso en Firebase.');
     pintarEstado();
+    actualizarBoton();
     return;
   }
 
   for (const id of ids) {
     const op = document.createElement('option');
     op.value = id;
-    op.textContent = id;
+    op.textContent = 'Portón';
     select.append(op);
   }
   $('selector-porton-caja').hidden = ids.length < 2;
@@ -344,23 +400,43 @@ function seleccionarPorton(id) {
   dejarPorton();
   portonId = id;
   guardar(CLAVES.ultimoPorton, id);
-  ocultarAviso();
   const base = `portones/${id}`;
 
+  const sinPermiso = (err) => {
+    // Si ya no es miembro (por ejemplo, lo quitaron), limpia su lista
+    if (/permission/i.test(String(err && (err.code || err.message)))) {
+      remove(ref(db, `usuarios/${usuario.uid}/portones/${id}`)).catch(() => {});
+      mostrarAviso('Ya no tienes acceso a uno de tus portones.');
+    }
+  };
+
   desuscribirPorton.push(onValue(ref(db, `${base}/nombre`), (s) => {
-    const nombre = s.val() || id;
-    $('porton-nombre').textContent = nombre;
+    datosPorton.nombre = s.val() || 'Portón';
+    $('porton-nombre').textContent = datosPorton.nombre;
     const op = [...$('selector-porton').options].find((o) => o.value === id);
-    if (op) op.textContent = nombre;
-  }, (err) => mostrarAviso(traducirErrorDb(err))));
+    if (op) op.textContent = datosPorton.nombre;
+    if (!$('pantalla-porton').hidden) pintarPantallaPorton();
+  }, sinPermiso));
+
+  desuscribirPorton.push(onValue(ref(db, `${base}/dueno`), (s) => {
+    datosPorton.dueno = s.val();
+    if (!$('pantalla-porton').hidden) pintarPantallaPorton();
+  }, () => {}));
+
+  desuscribirPorton.push(onValue(ref(db, `${base}/miembros`), (s) => {
+    datosPorton.miembros = s.val() || {};
+    if (!$('pantalla-porton').hidden) pintarPantallaPorton();
+  }, () => {}));
+
+  desuscribirPorton.push(onValue(ref(db, `${base}/invitaciones`), (s) => {
+    datosPorton.invitaciones = s.val() || {};
+    if (!$('pantalla-porton').hidden) pintarPantallaPorton();
+  }, () => {}));
 
   desuscribirPorton.push(onValue(ref(db, `${base}/estado`), (s) => {
     estadoPorton = s.val();
     pintarEstado();
-    // ¿El ESP32 confirmó nuestro último comando?
-    if (esperandoId && estadoPorton && estadoPorton.ultimoComandoId === esperandoId) {
-      confirmar(esperandoId);
-    }
+    if (esperandoId && estadoPorton && estadoPorton.ultimoComandoId === esperandoId) confirmar(esperandoId);
   }, () => {}));
 
   const q = query(ref(db, `${base}/historial`), orderByChild('ts'), limitToLast(50));
@@ -385,9 +461,8 @@ function pintarConexion() {
 }
 
 // ---------- Estado del portón ----------
-function dispositivoEnLinea() {
-  if (!estadoPorton || !estadoPorton.latido) return false;
-  return (Date.now() + desfaseServidor) - estadoPorton.latido < LATIDO_MAX_MS;
+function enLinea(estado) {
+  return !!(estado && estado.latido && ahoraServidor() - estado.latido < LATIDO_MAX_MS);
 }
 
 function pintarEstado() {
@@ -399,7 +474,7 @@ function pintarEstado() {
     disp.textContent = portonId ? 'El dispositivo aún no ha enviado datos' : '';
     return;
   }
-  if (!dispositivoEnLinea()) {
+  if (!enLinea(estadoPorton)) {
     el.textContent = 'Desconectado';
     el.className = 'estado estado-alerta';
     disp.textContent = 'El dispositivo no está dando señal';
@@ -497,18 +572,17 @@ async function abrirPorton() {
   iniciarBloqueo();
 
   const base = `portones/${portonId}`;
-  const id = push(ref(db, `${base}/historial`)).key; // mismo código para comando e historial
+  const id = push(ref(db, `${base}/historial`)).key;
   $('ultimo-resultado').textContent = 'Enviando comando…';
 
   try {
-    // tsCliente: la hora "ahora" según Firebase. Las reglas RECHAZAN el comando si llega
-    // con más de 10 s de atraso (por ejemplo, si quedó en cola sin internet).
+    // Las reglas RECHAZAN el comando si llega con más de 10 s de atraso (por ejemplo, si quedó en cola sin internet).
     await set(ref(db, `${base}/comando`), {
       accion: 'abrir',
       id,
       uid: usuario.uid,
       ts: serverTimestamp(),
-      tsCliente: Date.now() + desfaseServidor,
+      tsCliente: ahoraServidor(),
     });
   } catch (e) {
     $('ultimo-resultado').textContent = '❌ No se pudo enviar';
@@ -528,11 +602,12 @@ async function abrirPorton() {
   if (estadoPorton && estadoPorton.ultimoComandoId === id) { confirmar(id); return; }
 
   clearTimeout(timerConfirmacion);
+  const pid = portonId;
   timerConfirmacion = setTimeout(() => {
     if (esperandoId !== id) return;
     esperandoId = null;
     $('ultimo-resultado').textContent = '⚠️ El portón no respondió. ¿Está encendido y conectado?';
-    update(ref(db, `${base}/historial/${id}`), { resultado: 'Enviado, pero el portón no confirmó' })
+    update(ref(db, `portones/${pid}/historial/${id}`), { resultado: 'Enviado, pero el portón no confirmó' })
       .catch(() => {});
   }, CONFIRMACION_MS);
 }
@@ -548,8 +623,8 @@ function confirmar(id) {
 function traducirErrorDb(e) {
   const t = String((e && (e.code || e.message)) || '');
   if (/permission/i.test(t)) {
-    return 'Firebase rechazó la acción: no tienes permiso para este portón, se pulsó muy seguido, ' +
-           'o la orden llegó atrasada. No se abrió nada.';
+    return 'Firebase rechazó la acción: no tienes permiso, se pulsó muy seguido, o la orden llegó atrasada. ' +
+           'No se cambió nada.';
   }
   return 'Error de Firebase: ' + ((e && e.message) || t);
 }
@@ -557,23 +632,23 @@ function traducirErrorDb(e) {
 // =========================================================
 // HISTORIAL
 // =========================================================
+function formatoFecha(ts) {
+  const f = typeof ts === 'number' ? new Date(ts) : new Date();
+  return f.toLocaleDateString('es-CL') + ' · ' +
+    f.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
 function pintarHistorial(lista) {
   const ul = $('lista-historial');
   ul.innerHTML = '';
   $('historial-vacio').hidden = lista.length > 0;
-
   for (const r of lista) {
     const li = document.createElement('li');
     const res = String(r.resultado || '');
     li.className = res.startsWith('Confirmado') ? 'ok' : (res.includes('no confirmó') ? 'error' : 'pendiente');
-
     const f = document.createElement('div');
     f.className = 'hist-fecha';
-    const fecha = typeof r.ts === 'number' ? new Date(r.ts) : new Date();
-    f.textContent = fecha.toLocaleDateString('es-CL') + ' · ' +
-      fecha.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) +
-      (r.correo ? ' · ' + r.correo : '');
-
+    f.textContent = formatoFecha(r.ts) + (r.correo ? ' · ' + r.correo : '');
     const t = document.createElement('div');
     t.className = 'hist-resultado';
     t.textContent = res;
@@ -583,27 +658,357 @@ function pintarHistorial(lista) {
 }
 
 // =========================================================
+// CÓDIGOS (activación e invitación)
+// =========================================================
+function codigoAleatorio(prefijo) {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return prefijo + Array.from(bytes, (b) => ALFABETO[b % ALFABETO.length]).join('');
+}
+// "VA7K3P9QXM" → "VA-7K3P-9QXM"
+function formatoCodigo(c) {
+  return c.length === 10 ? `${c.slice(0, 2)}-${c.slice(2, 6)}-${c.slice(6)}` : c;
+}
+// Acepta mayúsculas/minúsculas, espacios y guiones
+function normalizarCodigo(t) {
+  return String(t).toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function abrirAgregar() {
+  $('codigo-campo').value = '';
+  $('codigo-error').textContent = '';
+  mostrar('pantalla-agregar');
+  setTimeout(() => $('codigo-campo').focus(), 50);
+}
+
+async function activarCodigo(ev) {
+  ev.preventDefault();
+  const error = (t) => { $('codigo-error').textContent = t; };
+  const codigo = normalizarCodigo($('codigo-campo').value);
+  if (codigo.length !== 10) return error('El código tiene 10 caracteres, por ejemplo VA-7K3P-9QXM.');
+
+  $('codigo-boton').disabled = true;
+  try {
+    const snap = await get(ref(db, `codigos/${codigo}`));
+    if (!snap.exists()) return error('Ese código no existe. Revisa que esté bien escrito.');
+    const { porton, tipo } = snap.val();
+    if (portones[porton]) return error('Ya tienes este portón en tu cuenta.');
+
+    const uid = usuario.uid;
+    const cambios = {
+      [`portones/${porton}/canje/${uid}`]: codigo,
+      [`portones/${porton}/miembros/${uid}`]: {
+        rol: tipo === 'activacion' ? 'dueno' : 'miembro',
+        correo: usuario.email || '',
+        desde: serverTimestamp(),
+      },
+      [`usuarios/${uid}/portones/${porton}`]: true,
+    };
+    if (tipo === 'activacion') cambios[`portones/${porton}/dueno`] = uid;
+    else cambios[`portones/${porton}/invitaciones/${codigo}`] = null; // la invitación se usa una sola vez
+
+    guardar(CLAVES.ultimoPorton, porton); // para que quede seleccionado el portón nuevo
+    await update(ref(db), cambios);
+    portonId = null;
+    pintarSelector();
+    mostrar('pantalla-principal');
+    mostrarAviso(tipo === 'activacion'
+      ? '✅ Portón activado. Eres el dueño: desde "Portón" puedes invitar a tu familia.'
+      : '✅ Listo, ya tienes acceso al portón.');
+  } catch (e) {
+    if (/permission/i.test(String(e.code || e.message))) {
+      error('No se pudo usar el código: ya fue usado, la invitación venció o fue cancelada.');
+    } else {
+      error(traducirErrorDb(e));
+    }
+  } finally {
+    $('codigo-boton').disabled = false;
+  }
+}
+
+// =========================================================
+// PANTALLA "PORTÓN": nombre, personas e invitaciones
+// =========================================================
+function soyDueno() { return !!usuario && datosPorton.dueno === usuario.uid; }
+
+function abrirPantallaPorton() {
+  $('invitacion-nueva').hidden = true;
+  pintarPantallaPorton();
+  mostrar('pantalla-porton');
+}
+
+function pintarPantallaPorton() {
+  $('porton-sin').hidden = !!portonId;
+  $('porton-con').hidden = !portonId;
+  if (!portonId) return;
+
+  const dueno = soyDueno();
+  const campo = $('porton-nombre-campo');
+  if (document.activeElement !== campo) campo.value = datosPorton.nombre;
+  campo.disabled = !dueno;
+  $('guardar-nombre').hidden = !dueno;
+  $('porton-rol').textContent = dueno
+    ? 'Eres el dueño de este portón.'
+    : 'Eres miembro de este portón. Solo el dueño puede cambiar el nombre e invitar personas.';
+  $('caja-invitar').hidden = !dueno;
+  $('caja-salir').hidden = dueno;
+
+  // Personas
+  const ul = $('lista-miembros');
+  ul.innerHTML = '';
+  const miembros = Object.entries(datosPorton.miembros || {})
+    .sort((a, b) => (a[1].rol === 'dueno' ? -1 : 1) - (b[1].rol === 'dueno' ? -1 : 1));
+  for (const [uid, m] of miembros) {
+    const li = document.createElement('li');
+    const txt = document.createElement('span');
+    txt.textContent = (m.correo || uid) + (m.rol === 'dueno' ? ' · dueño' : '') +
+      (uid === usuario.uid ? ' (tú)' : '');
+    li.append(txt);
+    if (dueno && uid !== usuario.uid) {
+      const b = document.createElement('button');
+      b.className = 'boton-mini boton-mini-peligro';
+      b.type = 'button';
+      b.textContent = 'Quitar';
+      b.addEventListener('click', () => quitarMiembro(uid, m.correo));
+      li.append(b);
+    }
+    ul.append(li);
+  }
+
+  // Invitaciones pendientes
+  const ulInv = $('lista-invitaciones');
+  ulInv.innerHTML = '';
+  const ahora = ahoraServidor();
+  const pendientes = Object.entries(datosPorton.invitaciones || {});
+  if (pendientes.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'texto-suave';
+    li.textContent = 'No hay invitaciones pendientes.';
+    ulInv.append(li);
+  }
+  for (const [codigo, inv] of pendientes) {
+    const li = document.createElement('li');
+    const txt = document.createElement('span');
+    const vencida = inv.expira < ahora;
+    txt.textContent = formatoCodigo(codigo) + (vencida ? ' · vencida' : ' · vence ' + formatoFecha(inv.expira));
+    const b = document.createElement('button');
+    b.className = 'boton-mini boton-mini-peligro';
+    b.type = 'button';
+    b.textContent = vencida ? 'Borrar' : 'Cancelar';
+    b.addEventListener('click', () => cancelarInvitacion(codigo));
+    li.append(txt, b);
+    ulInv.append(li);
+  }
+}
+
+async function guardarNombre(ev) {
+  ev.preventDefault();
+  const nombre = $('porton-nombre-campo').value.trim();
+  if (!nombre) return;
+  try {
+    await set(ref(db, `portones/${portonId}/nombre`), nombre.slice(0, 40));
+    mostrarAviso('Nombre guardado.');
+  } catch (e) { mostrarAviso(traducirErrorDb(e)); }
+}
+
+async function crearInvitacion() {
+  const codigo = codigoAleatorio('IN');
+  try {
+    await update(ref(db), {
+      [`codigos/${codigo}`]: { porton: portonId, tipo: 'invitacion' },
+      [`portones/${portonId}/invitaciones/${codigo}`]: {
+        creada: serverTimestamp(),
+        expira: ahoraServidor() + INVITACION_MS,
+        por: usuario.uid,
+      },
+    });
+    $('invitacion-codigo').textContent = formatoCodigo(codigo);
+    $('invitacion-nueva').hidden = false;
+  } catch (e) { mostrarAviso(traducirErrorDb(e)); }
+}
+
+async function compartirInvitacion() {
+  const codigo = $('invitacion-codigo').textContent;
+  const texto = `Te invito a mi portón "${datosPorton.nombre}" en Varela Automation.\n` +
+    `1) Abre ${location.origin}${location.pathname}\n2) Crea tu cuenta\n` +
+    `3) Toca "Agregar portón" y escribe el código: ${codigo}\n(Vale por 24 horas y para una sola persona.)`;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Invitación Varela Automation', text: texto }); } catch { /* cancelado */ }
+  } else {
+    copiar(texto, $('compartir-invitacion'));
+  }
+}
+
+async function cancelarInvitacion(codigo) {
+  try {
+    await update(ref(db), {
+      [`codigos/${codigo}`]: null,
+      [`portones/${portonId}/invitaciones/${codigo}`]: null,
+    });
+  } catch (e) { mostrarAviso(traducirErrorDb(e)); }
+}
+
+async function quitarMiembro(uid, correo) {
+  if (!confirm(`¿Quitar el acceso de ${correo || 'esta persona'}? Ya no podrá abrir el portón.`)) return;
+  try {
+    await update(ref(db), {
+      [`portones/${portonId}/miembros/${uid}`]: null,
+      [`usuarios/${uid}/portones/${portonId}`]: null,
+    });
+  } catch (e) { mostrarAviso(traducirErrorDb(e)); }
+}
+
+async function salirDelPorton() {
+  if (!confirm('¿Salir de este portón? Para volver, el dueño tendrá que invitarte otra vez.')) return;
+  const pid = portonId;
+  try {
+    await update(ref(db), {
+      [`portones/${pid}/miembros/${usuario.uid}`]: null,
+      [`usuarios/${usuario.uid}/portones/${pid}`]: null,
+    });
+    localStorage.removeItem(CLAVES.ultimoPorton);
+    mostrar('pantalla-principal');
+  } catch (e) { mostrarAviso(traducirErrorDb(e)); }
+}
+
+// =========================================================
 // CUENTA
 // =========================================================
 function abrirCuenta() {
   $('cuenta-correo').textContent = usuario ? usuario.email : '';
   $('cuenta-uid').textContent = usuario ? usuario.uid : '';
+  $('ir-admin').hidden = !esAdmin;
   mostrar('pantalla-cuenta');
 }
 
-async function copiarUid() {
+// =========================================================
+// ADMINISTRACIÓN (solo funciona si tu UID está en "admins" en Firebase)
+// =========================================================
+function abrirAdmin() {
+  if (!esAdmin) return;
+  $('admin-resultado').hidden = true;
+  $('admin-error').textContent = '';
+  mostrar('pantalla-admin');
+  detenerAdmin();
+
+  let lista = {};
+  let creds = {};
+  const pintar = () => pintarListaAdmin(lista, creds);
+  desuscribirAdmin.push(onValue(ref(db, 'portones'), (s) => { lista = s.val() || {}; pintar(); },
+    (e) => { $('admin-error').textContent = traducirErrorDb(e); }));
+  desuscribirAdmin.push(onValue(ref(db, 'dispositivos'), (s) => { creds = s.val() || {}; pintar(); }, () => {}));
+}
+
+function detenerAdmin() {
+  desuscribirAdmin.forEach((f) => f());
+  desuscribirAdmin = [];
+}
+
+function claveAleatoria() {
+  const letras = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  return Array.from(bytes, (b) => letras[b % letras.length]).join('');
+}
+
+function textoEsp32(pid, d) {
+  return `PORTON_ID     = "${pid}"\nDISP_CORREO   = "${d.correo}"\nDISP_CLAVE    = "${d.clave}"\n` +
+         `FIREBASE_URL  = "${firebaseConfig.databaseURL}"\nFIREBASE_API_KEY = "${firebaseConfig.apiKey}"`;
+}
+
+async function crearPortonAdmin(ev) {
+  ev.preventDefault();
+  const nombre = $('nuevo-nombre').value.trim().slice(0, 40) || 'Portón';
+  $('admin-error').textContent = '';
+  $('nuevo-boton').disabled = true;
+
+  const pid = push(ref(db, 'portones')).key;
+  const codigo = codigoAleatorio('VA');
+  const correoDisp = `disp-${pid.toLowerCase().replace(/[^a-z0-9]/g, '')}@dispositivos.varela-automation.app`;
+  const claveDisp = claveAleatoria();
+
+  // Crea la cuenta del ESP32 en una "segunda app" para no cerrar tu propia sesión
+  let appSecundaria = null;
   try {
-    await navigator.clipboard.writeText(usuario.uid);
-    $('copiar-uid').textContent = '¡Copiado!';
-  } catch {
-    $('copiar-uid').textContent = 'Cópialo a mano';
+    appSecundaria = initializeApp(firebaseConfig, 'secundaria-' + Date.now());
+    const auth2 = getAuth(appSecundaria);
+    const cred = await createUserWithEmailAndPassword(auth2, correoDisp, claveDisp);
+    const uidDisp = cred.user.uid;
+    await signOut(auth2);
+
+    await update(ref(db), {
+      [`portones/${pid}`]: { nombre, creado: serverTimestamp(), activacion: codigo, dispositivo: uidDisp },
+      [`codigos/${codigo}`]: { porton: pid, tipo: 'activacion' },
+      [`dispositivos/${pid}`]: { correo: correoDisp, clave: claveDisp, uid: uidDisp },
+    });
+
+    $('res-codigo').textContent = formatoCodigo(codigo);
+    $('res-esp32').textContent = textoEsp32(pid, { correo: correoDisp, clave: claveDisp });
+    $('admin-resultado').hidden = false;
+    $('nuevo-nombre').value = 'Portón';
+  } catch (e) {
+    $('admin-error').textContent = e.code && e.code.startsWith('auth/') ? traducirErrorAuth(e) : traducirErrorDb(e);
+  } finally {
+    if (appSecundaria) deleteApp(appSecundaria).catch(() => {});
+    $('nuevo-boton').disabled = false;
   }
-  setTimeout(() => { $('copiar-uid').textContent = 'Copiar'; }, 2000);
+}
+
+function pintarListaAdmin(lista, creds) {
+  const ul = $('lista-admin');
+  ul.innerHTML = '';
+  const entradas = Object.entries(lista).sort((a, b) => (b[1].creado || 0) - (a[1].creado || 0));
+  $('admin-vacio').hidden = entradas.length > 0;
+
+  for (const [pid, p] of entradas) {
+    const li = document.createElement('li');
+    const titulo = document.createElement('strong');
+    titulo.textContent = p.nombre || pid;
+
+    const dueno = p.dueno && p.miembros && p.miembros[p.dueno] ? p.miembros[p.dueno].correo : null;
+    const nMiembros = p.miembros ? Object.keys(p.miembros).length : 0;
+    const info = document.createElement('div');
+    info.className = 'texto-suave';
+    info.textContent = [
+      dueno ? `Dueño: ${dueno}` : `Sin activar · código ${formatoCodigo(p.activacion || '')}`,
+      `${nMiembros} persona(s)`,
+      enLinea(p.estado) ? 'Dispositivo en línea' : 'Dispositivo sin señal',
+      p.creado ? 'Creado ' + formatoFecha(p.creado).split(' · ')[0] : '',
+    ].filter(Boolean).join(' · ');
+
+    li.append(titulo, info);
+
+    if (creds[pid]) {
+      const b = document.createElement('button');
+      b.className = 'boton-mini';
+      b.type = 'button';
+      b.textContent = 'Copiar datos ESP32';
+      b.addEventListener('click', () => copiar(textoEsp32(pid, creds[pid]), b));
+      li.append(b);
+    }
+    ul.append(li);
+  }
 }
 
 // =========================================================
-// AVISOS
+// UTILIDADES Y AVISOS
 // =========================================================
-function mostrarAviso(texto) { $('aviso-texto').textContent = texto; $('aviso').hidden = false; }
+async function copiar(texto, boton) {
+  const original = boton ? boton.textContent : '';
+  try {
+    await navigator.clipboard.writeText(texto);
+    if (boton) boton.textContent = '¡Copiado!';
+  } catch {
+    if (boton) boton.textContent = 'Cópialo a mano';
+  }
+  if (boton) setTimeout(() => { boton.textContent = original; }, 2000);
+}
+
+let timerAviso = null;
+// Los avisos se cierran solos a los 8 s (o con la ✕) para no tapar los botones de arriba
+function mostrarAviso(texto) {
+  $('aviso-texto').textContent = texto;
+  $('aviso').hidden = false;
+  clearTimeout(timerAviso);
+  timerAviso = setTimeout(ocultarAviso, 8000);
+}
 function ocultarAviso() { $('aviso').hidden = true; }
 function actualizarSinInternet() { $('sin-internet').hidden = navigator.onLine; pintarConexion(); }
