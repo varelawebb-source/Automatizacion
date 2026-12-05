@@ -1,50 +1,57 @@
 /* =========================================================
-   Control de Portón — PWA de práctica con MQTT
-   JavaScript puro, sin frameworks.
+   Varela Automation — versión Firebase (Etapa 1)
+   JavaScript puro con módulos. Sin frameworks ni build.
    ========================================================= */
-'use strict';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail,
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {
+  getDatabase, ref, onValue, set, update, push, query, orderByChild, limitToLast, serverTimestamp,
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+import { firebaseConfig } from './firebase-config.js';
 
 // ---------- Constantes ----------
 const CLAVES = {
-  pinHash: 'porton.pinHash',
-  pinSalt: 'porton.pinSalt',
-  config: 'porton.config',
-  historial: 'porton.historial',
-  intentos: 'porton.intentos',
+  pinHash: 'varela.pinHash',
+  pinSalt: 'varela.pinSalt',
+  intentos: 'varela.intentos',
+  ultimoPorton: 'varela.ultimoPorton',
 };
-const SESION = 'porton.sesion';         // sessionStorage: se borra al cerrar la app
-const BLOQUEO_MS = 3000;                // espera entre pulsaciones
-const MANTENER_MS = 1000;               // tiempo que hay que mantener el botón
-const CONFIRMACION_MS = 5000;           // tiempo para esperar respuesta del ESP32
-const AUTOBLOQUEO_MS = 5 * 60 * 1000;   // pide PIN si la app estuvo 5 min en segundo plano
-const MAX_HISTORIAL = 100;
+const SESION = 'varela.sesion';
+const BLOQUEO_MS = 3000;
+const MANTENER_MS = 1000;
+const CONFIRMACION_MS = 8000;
+const LATIDO_MAX_MS = 90000;            // si el ESP32 no da señal en 90 s, se considera desconectado
+const AUTOBLOQUEO_MS = 5 * 60 * 1000;
 const MAX_FALLOS_PIN = 5;
 
-// ---------- Atajos ----------
 const $ = (id) => document.getElementById(id);
+const PANTALLAS = ['pantalla-cargando', 'pantalla-login', 'pantalla-pin', 'pantalla-principal',
+  'pantalla-historial', 'pantalla-cuenta'];
 
 function leer(clave, porDefecto) {
-  try {
-    const v = localStorage.getItem(clave);
-    return v === null ? porDefecto : JSON.parse(v);
-  } catch {
-    return porDefecto;
-  }
+  try { const v = localStorage.getItem(clave); return v === null ? porDefecto : JSON.parse(v); }
+  catch { return porDefecto; }
 }
 function guardar(clave, valor) {
-  try {
-    localStorage.setItem(clave, JSON.stringify(valor));
-  } catch (e) {
-    mostrarAviso('No se pudo guardar en el celular: ' + e.message);
-  }
+  try { localStorage.setItem(clave, JSON.stringify(valor)); } catch { /* sin espacio */ }
 }
 
-// ---------- Estado de la app ----------
-let cliente = null;            // cliente MQTT
+// ---------- Estado ----------
+let auth = null;
+let db = null;
+let usuario = null;
 let conectado = false;
-let bloqueoHasta = 0;          // marca de tiempo hasta la que el botón está bloqueado
+let desfaseServidor = 0;       // diferencia entre el reloj del celular y el de Firebase
+let portones = {};             // { id: true }
+let portonId = null;
+let estadoPorton = null;       // lo que publica el ESP32
+let desuscribirPorton = [];    // funciones para dejar de escuchar el portón anterior
+let desuscribirGeneral = [];
+let bloqueoHasta = 0;
 let intervaloBloqueo = null;
-let esperandoId = null;        // id del registro del historial que espera confirmación
+let esperandoId = null;
 let timerConfirmacion = null;
 let ocultoDesde = 0;
 let modoCrearPin = false;
@@ -59,112 +66,155 @@ function iniciar() {
   conectarEventos();
   actualizarSinInternet();
 
-  if (!window.isSecureContext || !window.crypto || !crypto.subtle) {
-    mostrar('pantalla-pin');
-    $('pin-titulo').textContent = 'Abre la app por HTTPS';
-    $('pin-subtitulo').textContent =
-      'Por seguridad, esta app solo funciona desde https:// (por ejemplo GitHub Pages) o desde localhost.';
-    $('form-pin').hidden = true;
+  if (!configuracionLista()) {
+    $('cargando-texto').textContent =
+      'Falta configurar Firebase: abre el archivo firebase-config.js y pega los datos de tu proyecto.';
+    return;
+  }
+  if (!window.isSecureContext || !crypto.subtle) {
+    $('cargando-texto').textContent = 'Abre la app desde https:// (por ejemplo GitHub Pages).';
     return;
   }
 
-  if (sessionStorage.getItem(SESION) === 'ok') {
-    entrar();
-  } else {
-    prepararPantallaPin();
-  }
+  const app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getDatabase(app);
+
+  onAuthStateChanged(auth, (u) => {
+    usuario = u;
+    if (!u) {
+      detenerTodo();
+      sessionStorage.removeItem(SESION);
+      mostrar('pantalla-login');
+    } else if (sessionStorage.getItem(SESION) === 'ok') {
+      entrar();
+    } else {
+      prepararPantallaPin();
+    }
+  });
+}
+
+function configuracionLista() {
+  const c = firebaseConfig || {};
+  return c.apiKey && !String(c.apiKey).includes('PEGA_AQUI') &&
+         c.databaseURL && !String(c.databaseURL).includes('PEGA_AQUI');
 }
 
 function registrarServiceWorker() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch((e) => {
-      console.warn('No se pudo registrar el service worker:', e);
-    });
+    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW:', e));
   }
 }
 
-function mostrar(idPantalla) {
-  for (const id of ['pantalla-pin', 'pantalla-principal', 'pantalla-config', 'pantalla-historial']) {
-    $(id).hidden = id !== idPantalla;
-  }
+function mostrar(id) {
+  for (const p of PANTALLAS) $(p).hidden = p !== id;
   window.scrollTo(0, 0);
 }
 
 function conectarEventos() {
+  $('form-login').addEventListener('submit', iniciarSesion);
+  $('olvide-clave').addEventListener('click', olvideClave);
   $('form-pin').addEventListener('submit', enviarPin);
-  $('form-config').addEventListener('submit', guardarConfig);
-  $('ir-historial').addEventListener('click', () => { pintarHistorial(); mostrar('pantalla-historial'); });
-  $('ir-config').addEventListener('click', abrirConfig);
+  $('ir-historial').addEventListener('click', () => mostrar('pantalla-historial'));
+  $('ir-cuenta').addEventListener('click', abrirCuenta);
   $('bloquear').addEventListener('click', bloquearApp);
   document.querySelectorAll('[data-volver]').forEach((b) =>
     b.addEventListener('click', () => mostrar('pantalla-principal')));
-  $('borrar-historial').addEventListener('click', borrarHistorial);
   $('cambiar-pin').addEventListener('click', cambiarPin);
-  $('borrar-todo').addEventListener('click', borrarTodo);
+  $('cerrar-sesion').addEventListener('click', cerrarSesion);
+  $('copiar-uid').addEventListener('click', copiarUid);
   $('aviso-cerrar').addEventListener('click', ocultarAviso);
-  $('ver-clave').addEventListener('click', () => {
-    const campo = $('cfg-clave');
-    const ver = campo.type === 'password';
-    campo.type = ver ? 'text' : 'password';
-    $('ver-clave').textContent = ver ? 'Ocultar' : 'Ver';
-  });
-  $('cfg-tema').addEventListener('input', () => {
-    const base = limpiarTema($('cfg-tema').value) || 'casa/porton';
-    $('ej-comando').textContent = base + '/comando';
-    $('ej-estado').textContent = base + '/estado';
-  });
+  $('selector-porton').addEventListener('change', (e) => seleccionarPorton(e.target.value));
 
   window.addEventListener('online', () => { actualizarSinInternet(); actualizarBoton(); });
   window.addEventListener('offline', () => { actualizarSinInternet(); actualizarBoton(); });
 
-  // Pide el PIN de nuevo si la app estuvo mucho rato en segundo plano
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      ocultoDesde = Date.now();
-    } else if (ocultoDesde && Date.now() - ocultoDesde > AUTOBLOQUEO_MS &&
-               sessionStorage.getItem(SESION) === 'ok') {
-      bloquearApp();
-    }
+    if (document.hidden) ocultoDesde = Date.now();
+    else if (ocultoDesde && Date.now() - ocultoDesde > AUTOBLOQUEO_MS &&
+             sessionStorage.getItem(SESION) === 'ok') bloquearApp();
   });
+
+  // Revisa cada 5 s si el ESP32 sigue dando señal de vida
+  setInterval(pintarEstado, 5000);
 
   configurarBotonAbrir();
 }
 
 // =========================================================
-// PIN (se guarda solo su "hash", nunca el PIN en sí)
+// INICIO DE SESIÓN (Firebase Authentication)
 // =========================================================
-function aHex(bytes) {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+async function iniciarSesion(ev) {
+  ev.preventDefault();
+  $('login-error').textContent = '';
+  $('login-boton').disabled = true;
+  try {
+    await signInWithEmailAndPassword(auth, $('login-correo').value.trim(), $('login-clave').value);
+    $('login-clave').value = '';
+  } catch (e) {
+    $('login-error').textContent = traducirErrorAuth(e);
+  } finally {
+    $('login-boton').disabled = false;
+  }
 }
 
-// PBKDF2 + SHA-256: convierte el PIN en un código irreversible.
+async function olvideClave() {
+  const correo = $('login-correo').value.trim();
+  if (!correo) { $('login-error').textContent = 'Escribe tu correo arriba y vuelve a tocar "Olvidé mi contraseña".'; return; }
+  try {
+    await sendPasswordResetEmail(auth, correo);
+    $('login-error').textContent = 'Si el correo existe, te llegó un enlace para cambiar la contraseña.';
+  } catch (e) {
+    $('login-error').textContent = traducirErrorAuth(e);
+  }
+}
+
+function traducirErrorAuth(e) {
+  const c = e && e.code ? e.code : '';
+  if (c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found'))
+    return 'Correo o contraseña incorrectos.';
+  if (c.includes('invalid-email')) return 'El correo no tiene un formato válido.';
+  if (c.includes('too-many-requests')) return 'Demasiados intentos. Espera unos minutos.';
+  if (c.includes('network-request-failed')) return 'Sin conexión a internet.';
+  if (c.includes('unauthorized-domain'))
+    return 'Este sitio no está autorizado en Firebase (Authentication → Settings → Authorized domains).';
+  if (c.includes('operation-not-allowed')) return 'Activa "Correo/contraseña" en Firebase Authentication.';
+  return 'No se pudo iniciar sesión: ' + (e.message || c);
+}
+
+async function cerrarSesion() {
+  if (!confirm('¿Cerrar sesión en este celular? Tendrás que volver a escribir tu correo y contraseña.')) return;
+  localStorage.removeItem(CLAVES.pinHash);
+  localStorage.removeItem(CLAVES.pinSalt);
+  localStorage.removeItem(CLAVES.intentos);
+  localStorage.removeItem(CLAVES.ultimoPorton);
+  sessionStorage.removeItem(SESION);
+  await signOut(auth);
+}
+
+// =========================================================
+// PIN local (bloqueo rápido del celular)
+// =========================================================
+function aHex(bytes) { return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''); }
+
 async function hashPin(pin, salt) {
   const enc = new TextEncoder();
   const llave = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 150000, hash: 'SHA-256' },
-    llave,
-    256
-  );
+    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 150000, hash: 'SHA-256' }, llave, 256);
   return aHex(new Uint8Array(bits));
 }
 
 function prepararPantallaPin() {
   modoCrearPin = !localStorage.getItem(CLAVES.pinHash);
-  $('pin').value = '';
-  $('pin2').value = '';
-  $('pin-error').textContent = '';
+  $('pin').value = ''; $('pin2').value = ''; $('pin-error').textContent = '';
   $('pin2').hidden = !modoCrearPin;
   $('pin2').required = modoCrearPin;
-  if (modoCrearPin) {
-    $('pin-titulo').textContent = 'Crea tu PIN';
-    $('pin-subtitulo').textContent = 'Elige un PIN de 4 a 6 números. Lo pediremos cada vez que abras la app.';
-    $('pin-boton').textContent = 'Guardar PIN';
-  } else {
-    $('pin-titulo').textContent = 'Ingresa tu PIN';
-    $('pin-subtitulo').textContent = 'Escribe tu PIN de 4 a 6 números.';
-    $('pin-boton').textContent = 'Entrar';
-  }
+  $('pin-titulo').textContent = modoCrearPin ? 'Crea tu PIN' : 'Ingresa tu PIN';
+  $('pin-subtitulo').textContent = modoCrearPin
+    ? 'Elige un PIN de 4 a 6 números para abrir la app rápido en este celular.'
+    : 'Escribe tu PIN de 4 a 6 números.';
+  $('pin-boton').textContent = modoCrearPin ? 'Guardar PIN' : 'Entrar';
   mostrar('pantalla-pin');
   setTimeout(() => $('pin').focus(), 50);
 }
@@ -173,27 +223,21 @@ async function enviarPin(ev) {
   ev.preventDefault();
   const pin = $('pin').value.trim();
   const error = (t) => { $('pin-error').textContent = t; };
-
   if (!/^\d{4,6}$/.test(pin)) return error('El PIN debe tener entre 4 y 6 números.');
 
   if (modoCrearPin) {
     if (pin !== $('pin2').value.trim()) return error('Los dos PIN no coinciden.');
     const salt = aHex(crypto.getRandomValues(new Uint8Array(16)));
-    const hash = await hashPin(pin, salt);
     localStorage.setItem(CLAVES.pinSalt, salt);
-    localStorage.setItem(CLAVES.pinHash, hash);
+    localStorage.setItem(CLAVES.pinHash, await hashPin(pin, salt));
     guardar(CLAVES.intentos, { fallos: 0, hasta: 0 });
-    entrar();
-    return;
+    return entrar();
   }
 
-  // Protección contra adivinar: tras 5 fallos, espera creciente
   const intentos = leer(CLAVES.intentos, { fallos: 0, hasta: 0 });
   if (Date.now() < intentos.hasta) {
-    const seg = Math.ceil((intentos.hasta - Date.now()) / 1000);
-    return error(`Demasiados intentos. Espera ${seg} segundos.`);
+    return error(`Demasiados intentos. Espera ${Math.ceil((intentos.hasta - Date.now()) / 1000)} segundos.`);
   }
-
   $('pin-boton').disabled = true;
   const hash = await hashPin(pin, localStorage.getItem(CLAVES.pinSalt) || '');
   $('pin-boton').disabled = false;
@@ -204,7 +248,7 @@ async function enviarPin(ev) {
   } else {
     intentos.fallos += 1;
     if (intentos.fallos >= MAX_FALLOS_PIN) {
-      const castigo = 30000 * (intentos.fallos - MAX_FALLOS_PIN + 1); // 30 s, 60 s, 90 s...
+      const castigo = 30000 * (intentos.fallos - MAX_FALLOS_PIN + 1);
       intentos.hasta = Date.now() + castigo;
       error(`PIN incorrecto. Bloqueado por ${castigo / 1000} segundos.`);
     } else {
@@ -215,25 +259,9 @@ async function enviarPin(ev) {
   }
 }
 
-function entrar() {
-  sessionStorage.setItem(SESION, 'ok');
-  $('pin').value = '';
-  $('pin2').value = '';
-  mostrar('pantalla-principal');
-  pintarEstado('desconocido');
-  actualizarBoton();
-
-  if (!leer(CLAVES.config, null)) {
-    abrirConfig();
-    mostrarAviso('Primero configura los datos de tu broker MQTT.');
-  } else {
-    conectarMQTT();
-  }
-}
-
 function bloquearApp() {
   sessionStorage.removeItem(SESION);
-  desconectarMQTT();
+  detenerTodo();
   prepararPantallaPin();
 }
 
@@ -244,197 +272,163 @@ function cambiarPin() {
   bloquearApp();
 }
 
-function borrarTodo() {
-  if (!confirm('Se borrarán el PIN, la configuración y el historial de este celular. ¿Continuar?')) return;
-  desconectarMQTT();
-  Object.values(CLAVES).forEach((c) => localStorage.removeItem(c));
-  sessionStorage.removeItem(SESION);
-  location.reload();
-}
-
 // =========================================================
-// CONFIGURACIÓN
+// PANTALLA PRINCIPAL
 // =========================================================
-function limpiarTema(t) {
-  return t.trim().replace(/^\/+|\/+$/g, '');
-}
-
-function abrirConfig() {
-  const cfg = leer(CLAVES.config, {});
-  $('cfg-host').value = cfg.host || '';
-  $('cfg-puerto').value = cfg.puerto || 8084;
-  $('cfg-ruta').value = cfg.ruta || '/mqtt';
-  $('cfg-usuario').value = cfg.usuario || '';
-  $('cfg-clave').value = cfg.clave || '';
-  $('cfg-tema').value = cfg.tema || 'casa/porton';
-  $('cfg-tema').dispatchEvent(new Event('input'));
-  $('cfg-error').textContent = '';
-  mostrar('pantalla-config');
-}
-
-function guardarConfig(ev) {
-  ev.preventDefault();
-  const error = (t) => { $('cfg-error').textContent = t; };
-
-  // Quita "wss://", "https://" y barras finales si el usuario las pegó
-  const host = $('cfg-host').value.trim().replace(/^[a-z]+:\/\//i, '').replace(/[/:].*$/, '');
-  const puerto = parseInt($('cfg-puerto').value, 10);
-  let ruta = $('cfg-ruta').value.trim() || '/mqtt';
-  if (!ruta.startsWith('/')) ruta = '/' + ruta;
-  const tema = limpiarTema($('cfg-tema').value);
-
-  if (!host) return error('Escribe la dirección del broker.');
-  if (!(puerto > 0 && puerto < 65536)) return error('El puerto no es válido.');
-  if (!tema || /[#+]/.test(tema)) return error('El tema base no puede estar vacío ni tener # o +.');
-
-  guardar(CLAVES.config, {
-    host,
-    puerto,
-    ruta,
-    usuario: $('cfg-usuario').value.trim(),
-    clave: $('cfg-clave').value,
-    tema,
-  });
-  $('cfg-clave').type = 'password';
-  $('ver-clave').textContent = 'Ver';
+function entrar() {
+  sessionStorage.setItem(SESION, 'ok');
   mostrar('pantalla-principal');
-  conectarMQTT();
+  detenerTodo();
+
+  // ¿Estamos conectados a Firebase?
+  desuscribirGeneral.push(onValue(ref(db, '.info/connected'), (s) => {
+    conectado = s.val() === true;
+    pintarConexion();
+  }));
+  // Diferencia de reloj con el servidor (para saber si el ESP32 está en línea)
+  desuscribirGeneral.push(onValue(ref(db, '.info/serverTimeOffset'), (s) => {
+    desfaseServidor = s.val() || 0;
+  }));
+  // Portones a los que tiene acceso este usuario
+  desuscribirGeneral.push(onValue(ref(db, `usuarios/${usuario.uid}/portones`), (s) => {
+    portones = s.val() || {};
+    pintarSelector();
+  }, (err) => mostrarAviso('No se pudo leer tu lista de portones: ' + err.message)));
 }
 
-function temaComando() { return leer(CLAVES.config, {}).tema + '/comando'; }
-function temaEstado() { return leer(CLAVES.config, {}).tema + '/estado'; }
+function detenerTodo() {
+  desuscribirGeneral.forEach((f) => f());
+  desuscribirGeneral = [];
+  dejarPorton();
+  portones = {};
+  portonId = null;
+  conectado = false;
+}
 
-// =========================================================
-// MQTT
-// =========================================================
-function conectarMQTT() {
-  const cfg = leer(CLAVES.config, null);
-  if (!cfg) return;
+function dejarPorton() {
+  desuscribirPorton.forEach((f) => f());
+  desuscribirPorton = [];
+  estadoPorton = null;
+}
 
-  if (typeof mqtt === 'undefined') {
-    pintarConexion('error');
-    mostrarAviso('No se pudo cargar la librería MQTT. Revisa tu internet y vuelve a abrir la app.');
+function pintarSelector() {
+  const ids = Object.keys(portones).filter((k) => portones[k]);
+  const select = $('selector-porton');
+  select.innerHTML = '';
+
+  if (ids.length === 0) {
+    dejarPorton();
+    portonId = null;
+    $('selector-porton-caja').hidden = true;
+    $('porton-nombre').textContent = 'Sin portones asignados';
+    mostrarAviso('Tu cuenta aún no tiene portones. En Cuenta encontrarás tu UID para darte acceso en Firebase.');
+    pintarEstado();
     return;
   }
 
-  desconectarMQTT();
-  pintarConexion('conectando');
-
-  const url = `wss://${cfg.host}:${cfg.puerto}${cfg.ruta}`;
-  cliente = mqtt.connect(url, {
-    username: cfg.usuario,
-    password: cfg.clave,
-    clientId: 'porton-app-' + Math.random().toString(16).slice(2, 10),
-    clean: true,             // sesión limpia: no se guardan mensajes viejos
-    reconnectPeriod: 5000,   // reintenta cada 5 s
-    connectTimeout: 10000,
-    keepalive: 60,           // cada 60 s la app avisa al broker "sigo aquí"
-    timerVariant: 'native',  // relojes normales del navegador (más estables en celulares)
-    queueQoSZero: false,     // si no hay conexión, NO guarda el comando para después
-  });
-
-  cliente.on('connect', () => {
-    conectado = true;
-    pintarConexion('ok');
-    ocultarAviso();
-
-    cliente.subscribe(temaEstado(), { qos: 0 }, (err) => {
-      // Si la conexión se cortó antes de responder, no es un error real: se reintentará solo.
-      if (err && conectado) mostrarAviso('Conectado, pero no se pudo leer el estado: ' + err.message);
-    });
-    // Nota: la app NUNCA publica comandos retenidos, y el ESP32 ignora lo que llega
-    // en sus primeros 2 segundos de conexión. Así no hay aperturas al reconectar.
-  });
-
-  cliente.on('reconnect', () => pintarConexion('conectando'));
-  cliente.on('offline', () => { conectado = false; pintarConexion('desconectado'); });
-  cliente.on('close', () => { conectado = false; pintarConexion('desconectado'); });
-
-  cliente.on('error', (err) => {
-    // Códigos 4 y 5 = usuario/contraseña incorrectos o sin permiso: no sirve reintentar
-    if (err && (err.code === 4 || err.code === 5 || err.code === 134 || err.code === 135)) {
-      mostrarAviso('Usuario o contraseña MQTT incorrectos (o sin permisos). Revisa la Configuración.');
-      desconectarMQTT();
-      pintarConexion('error');
-    } else if (err && /keepalive/i.test(err.message || '')) {
-      mostrarAviso('Se cortó la conexión con el broker. Reconectando sola…');
-    } else {
-      mostrarAviso('Error de conexión MQTT: ' + (err && err.message ? err.message : 'desconocido'));
-    }
-  });
-
-  cliente.on('message', (tema, mensaje) => {
-    if (tema === temaEstado()) {
-      recibirEstado(mensaje.toString().trim().toLowerCase());
-    }
-  });
-}
-
-function desconectarMQTT() {
-  if (cliente) {
-    cliente.removeAllListeners();
-    cliente.end(true);
-    cliente = null;
+  for (const id of ids) {
+    const op = document.createElement('option');
+    op.value = id;
+    op.textContent = id;
+    select.append(op);
   }
-  conectado = false;
-  pintarConexion('desconectado');
+  $('selector-porton-caja').hidden = ids.length < 2;
+
+  const guardado = leer(CLAVES.ultimoPorton, null);
+  const elegido = ids.includes(portonId) ? portonId : (ids.includes(guardado) ? guardado : ids[0]);
+  select.value = elegido;
+  if (elegido !== portonId || desuscribirPorton.length === 0) seleccionarPorton(elegido);
 }
 
-function pintarConexion(estado) {
+function seleccionarPorton(id) {
+  dejarPorton();
+  portonId = id;
+  guardar(CLAVES.ultimoPorton, id);
+  ocultarAviso();
+  const base = `portones/${id}`;
+
+  desuscribirPorton.push(onValue(ref(db, `${base}/nombre`), (s) => {
+    const nombre = s.val() || id;
+    $('porton-nombre').textContent = nombre;
+    const op = [...$('selector-porton').options].find((o) => o.value === id);
+    if (op) op.textContent = nombre;
+  }, (err) => mostrarAviso(traducirErrorDb(err))));
+
+  desuscribirPorton.push(onValue(ref(db, `${base}/estado`), (s) => {
+    estadoPorton = s.val();
+    pintarEstado();
+    // ¿El ESP32 confirmó nuestro último comando?
+    if (esperandoId && estadoPorton && estadoPorton.ultimoComandoId === esperandoId) {
+      confirmar(esperandoId);
+    }
+  }, () => {}));
+
+  const q = query(ref(db, `${base}/historial`), orderByChild('ts'), limitToLast(50));
+  desuscribirPorton.push(onValue(q, (s) => {
+    const lista = [];
+    s.forEach((h) => { lista.push({ id: h.key, ...h.val() }); });
+    pintarHistorial(lista.reverse());
+  }, () => {}));
+
+  pintarEstado();
+  actualizarBoton();
+}
+
+// ---------- Conexión ----------
+function pintarConexion() {
   const punto = $('conexion-punto');
   const texto = $('conexion-texto');
-  const mapa = {
-    ok: ['punto-verde', 'Conectado'],
-    conectando: ['punto-amarillo', 'Conectando…'],
-    desconectado: ['punto-rojo', 'Sin conexión'],
-    error: ['punto-rojo', 'Error de conexión'],
-  };
-  const [clase, etiqueta] = mapa[estado] || mapa.desconectado;
-  punto.className = 'punto ' + clase;
-  texto.textContent = etiqueta;
+  if (conectado) { punto.className = 'punto punto-verde'; texto.textContent = 'Conectado'; }
+  else if (navigator.onLine) { punto.className = 'punto punto-amarillo'; texto.textContent = 'Conectando…'; }
+  else { punto.className = 'punto punto-rojo'; texto.textContent = 'Sin conexión'; }
   actualizarBoton();
 }
 
 // ---------- Estado del portón ----------
-function recibirEstado(valor) {
-  if (!valor) return; // mensaje vacío: se ignora
-  pintarEstado(valor);
-
-  if (valor === 'abierto' && esperandoId) {
-    actualizarRegistro(esperandoId, 'Confirmado: el portón se abrió', 'ok');
-    $('ultimo-resultado').textContent = '✅ El ESP32 confirmó la apertura';
-    esperandoId = null;
-    clearTimeout(timerConfirmacion);
-  }
+function dispositivoEnLinea() {
+  if (!estadoPorton || !estadoPorton.latido) return false;
+  return (Date.now() + desfaseServidor) - estadoPorton.latido < LATIDO_MAX_MS;
 }
 
-function pintarEstado(valor) {
+function pintarEstado() {
   const el = $('estado-texto');
-  const mapa = {
-    abierto: ['Abierto', 'estado-abierto'],
-    cerrado: ['Cerrado', 'estado-cerrado'],
-    desconectado: ['ESP32 desconectado', 'estado-alerta'],
-  };
-  const [texto, clase] = mapa[valor] || ['Desconocido', 'estado-desconocido'];
+  const disp = $('dispositivo-texto');
+  if (!portonId || !estadoPorton) {
+    el.textContent = 'Desconocido';
+    el.className = 'estado estado-desconocido';
+    disp.textContent = portonId ? 'El dispositivo aún no ha enviado datos' : '';
+    return;
+  }
+  if (!dispositivoEnLinea()) {
+    el.textContent = 'Desconectado';
+    el.className = 'estado estado-alerta';
+    disp.textContent = 'El dispositivo no está dando señal';
+    return;
+  }
+  const mapa = { abierto: ['Abierto', 'estado-abierto'], cerrado: ['Cerrado', 'estado-cerrado'] };
+  const [texto, clase] = mapa[estadoPorton.valor] || ['Desconocido', 'estado-desconocido'];
   el.textContent = texto;
   el.className = 'estado ' + clase;
+  disp.textContent = 'Dispositivo en línea';
 }
 
 // =========================================================
-// BOTÓN "ABRIR PORTÓN" (mantener 1 segundo)
+// BOTÓN "ABRIR PORTÓN"
 // =========================================================
 function configurarBotonAbrir() {
   const boton = $('boton-abrir');
-  let timer = null;
-  let inicio = 0;
-  let animacion = null;
+  let timer = null, inicio = 0, animacion = null;
 
   const animar = () => {
     const p = Math.min((performance.now() - inicio) / MANTENER_MS, 1);
     boton.style.setProperty('--progreso', p);
     if (p < 1) animacion = requestAnimationFrame(animar);
   };
-
+  const terminarAnimacion = () => {
+    cancelAnimationFrame(animacion);
+    boton.classList.remove('presionando');
+    boton.style.setProperty('--progreso', 0);
+  };
   const comenzar = () => {
     if (boton.disabled || timer) return;
     inicio = performance.now();
@@ -447,13 +441,6 @@ function configurarBotonAbrir() {
       abrirPorton();
     }, MANTENER_MS);
   };
-
-  const terminarAnimacion = () => {
-    cancelAnimationFrame(animacion);
-    boton.classList.remove('presionando');
-    boton.style.setProperty('--progreso', 0);
-  };
-
   const cancelar = () => {
     if (!timer) return;
     clearTimeout(timer);
@@ -469,9 +456,7 @@ function configurarBotonAbrir() {
   });
   boton.addEventListener('pointerup', cancelar);
   boton.addEventListener('pointercancel', cancelar);
-  boton.addEventListener('contextmenu', (e) => e.preventDefault()); // evita menú al mantener
-
-  // También funciona con teclado (Espacio o Enter mantenidos)
+  boton.addEventListener('contextmenu', (e) => e.preventDefault());
   boton.addEventListener('keydown', (e) => {
     if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); comenzar(); }
   });
@@ -484,11 +469,11 @@ function actualizarBoton() {
   const boton = $('boton-abrir');
   const ayuda = $('boton-ayuda');
   const enBloqueo = Date.now() < bloqueoHasta;
-
-  boton.disabled = !conectado || enBloqueo || !navigator.onLine;
+  boton.disabled = !conectado || !portonId || enBloqueo || !navigator.onLine;
 
   if (!navigator.onLine) ayuda.textContent = 'Sin internet';
-  else if (!conectado) ayuda.textContent = 'Esperando conexión MQTT';
+  else if (!conectado) ayuda.textContent = 'Conectando con Firebase…';
+  else if (!portonId) ayuda.textContent = 'Sin portón asignado';
   else if (enBloqueo) ayuda.textContent = `Espera ${Math.ceil((bloqueoHasta - Date.now()) / 1000)} s`;
   else ayuda.textContent = 'Mantén presionado 1 segundo';
 }
@@ -503,103 +488,122 @@ function iniciarBloqueo() {
   }, 250);
 }
 
-function abrirPorton() {
+async function abrirPorton() {
   if (Date.now() < bloqueoHasta) return;
+  if (!conectado || !portonId || !navigator.onLine) {
+    mostrarAviso('No hay conexión con Firebase. El comando NO se envió.');
+    return;
+  }
+  iniciarBloqueo();
 
-  if (!cliente || !conectado || !navigator.onLine) {
-    agregarRegistro('Error: sin conexión, no se envió', 'error');
-    mostrarAviso('No hay conexión con el broker. El comando NO se envió.');
+  const base = `portones/${portonId}`;
+  const id = push(ref(db, `${base}/historial`)).key; // mismo código para comando e historial
+  $('ultimo-resultado').textContent = 'Enviando comando…';
+
+  try {
+    // tsCliente: la hora "ahora" según Firebase. Las reglas RECHAZAN el comando si llega
+    // con más de 10 s de atraso (por ejemplo, si quedó en cola sin internet).
+    await set(ref(db, `${base}/comando`), {
+      accion: 'abrir',
+      id,
+      uid: usuario.uid,
+      ts: serverTimestamp(),
+      tsCliente: Date.now() + desfaseServidor,
+    });
+  } catch (e) {
+    $('ultimo-resultado').textContent = '❌ No se pudo enviar';
+    mostrarAviso(traducirErrorDb(e));
     return;
   }
 
-  iniciarBloqueo();
-  const registro = agregarRegistro('Enviando…', 'pendiente');
-  $('ultimo-resultado').textContent = 'Enviando comando…';
+  set(ref(db, `${base}/historial/${id}`), {
+    ts: serverTimestamp(),
+    uid: usuario.uid,
+    correo: usuario.email || '',
+    resultado: 'Enviado, esperando confirmación…',
+  }).catch(() => {});
 
-  // QoS 0 y retain=false: se envía una sola vez y NO queda guardado en el broker.
-  // Así el portón nunca se abre "solo" cuando algo se reconecta.
-  cliente.publish(temaComando(), 'abrir', { qos: 0, retain: false }, (err) => {
-    if (err) {
-      actualizarRegistro(registro.id, 'Error al enviar: ' + err.message, 'error');
-      $('ultimo-resultado').textContent = '❌ No se pudo enviar';
-      mostrarAviso('Error al enviar el comando: ' + err.message);
-      return;
-    }
-    actualizarRegistro(registro.id, 'Enviado, esperando confirmación…', 'pendiente');
-    $('ultimo-resultado').textContent = 'Comando enviado, esperando al ESP32…';
-    esperandoId = registro.id;
-    clearTimeout(timerConfirmacion);
-    timerConfirmacion = setTimeout(() => {
-      if (esperandoId === registro.id) {
-        actualizarRegistro(registro.id, 'Enviado, pero el ESP32 no confirmó', 'error');
-        $('ultimo-resultado').textContent = '⚠️ El ESP32 no respondió. ¿Está encendido y conectado?';
-        esperandoId = null;
-      }
-    }, CONFIRMACION_MS);
-  });
+  $('ultimo-resultado').textContent = 'Comando enviado, esperando al portón…';
+  esperandoId = id;
+  if (estadoPorton && estadoPorton.ultimoComandoId === id) { confirmar(id); return; }
+
+  clearTimeout(timerConfirmacion);
+  timerConfirmacion = setTimeout(() => {
+    if (esperandoId !== id) return;
+    esperandoId = null;
+    $('ultimo-resultado').textContent = '⚠️ El portón no respondió. ¿Está encendido y conectado?';
+    update(ref(db, `${base}/historial/${id}`), { resultado: 'Enviado, pero el portón no confirmó' })
+      .catch(() => {});
+  }, CONFIRMACION_MS);
+}
+
+function confirmar(id) {
+  esperandoId = null;
+  clearTimeout(timerConfirmacion);
+  $('ultimo-resultado').textContent = '✅ El portón confirmó la apertura';
+  update(ref(db, `portones/${portonId}/historial/${id}`), { resultado: 'Confirmado: el portón se abrió' })
+    .catch(() => {});
+}
+
+function traducirErrorDb(e) {
+  const t = String((e && (e.code || e.message)) || '');
+  if (/permission/i.test(t)) {
+    return 'Firebase rechazó la acción: no tienes permiso para este portón, se pulsó muy seguido, ' +
+           'o la orden llegó atrasada. No se abrió nada.';
+  }
+  return 'Error de Firebase: ' + ((e && e.message) || t);
 }
 
 // =========================================================
 // HISTORIAL
 // =========================================================
-function agregarRegistro(resultado, tipo) {
-  const lista = leer(CLAVES.historial, []);
-  const registro = { id: Date.now() + '-' + Math.random().toString(16).slice(2, 6), fecha: new Date().toISOString(), resultado, tipo };
-  lista.unshift(registro);
-  guardar(CLAVES.historial, lista.slice(0, MAX_HISTORIAL));
-  return registro;
-}
-
-function actualizarRegistro(id, resultado, tipo) {
-  const lista = leer(CLAVES.historial, []);
-  const r = lista.find((x) => x.id === id);
-  if (r) {
-    r.resultado = resultado;
-    r.tipo = tipo;
-    guardar(CLAVES.historial, lista);
-  }
-  if (!$('pantalla-historial').hidden) pintarHistorial();
-}
-
-function pintarHistorial() {
-  const lista = leer(CLAVES.historial, []);
+function pintarHistorial(lista) {
   const ul = $('lista-historial');
   ul.innerHTML = '';
   $('historial-vacio').hidden = lista.length > 0;
-  $('borrar-historial').hidden = lista.length === 0;
 
   for (const r of lista) {
-    const fecha = new Date(r.fecha);
     const li = document.createElement('li');
-    li.className = r.tipo || '';
+    const res = String(r.resultado || '');
+    li.className = res.startsWith('Confirmado') ? 'ok' : (res.includes('no confirmó') ? 'error' : 'pendiente');
+
     const f = document.createElement('div');
     f.className = 'hist-fecha';
+    const fecha = typeof r.ts === 'number' ? new Date(r.ts) : new Date();
     f.textContent = fecha.toLocaleDateString('es-CL') + ' · ' +
-      fecha.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      fecha.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) +
+      (r.correo ? ' · ' + r.correo : '');
+
     const t = document.createElement('div');
     t.className = 'hist-resultado';
-    t.textContent = r.resultado; // textContent evita inyectar HTML
+    t.textContent = res;
     li.append(f, t);
     ul.append(li);
   }
 }
 
-function borrarHistorial() {
-  if (!confirm('¿Borrar todo el historial?')) return;
-  guardar(CLAVES.historial, []);
-  pintarHistorial();
+// =========================================================
+// CUENTA
+// =========================================================
+function abrirCuenta() {
+  $('cuenta-correo').textContent = usuario ? usuario.email : '';
+  $('cuenta-uid').textContent = usuario ? usuario.uid : '';
+  mostrar('pantalla-cuenta');
+}
+
+async function copiarUid() {
+  try {
+    await navigator.clipboard.writeText(usuario.uid);
+    $('copiar-uid').textContent = '¡Copiado!';
+  } catch {
+    $('copiar-uid').textContent = 'Cópialo a mano';
+  }
+  setTimeout(() => { $('copiar-uid').textContent = 'Copiar'; }, 2000);
 }
 
 // =========================================================
 // AVISOS
 // =========================================================
-function mostrarAviso(texto) {
-  $('aviso-texto').textContent = texto;
-  $('aviso').hidden = false;
-}
-function ocultarAviso() {
-  $('aviso').hidden = true;
-}
-function actualizarSinInternet() {
-  $('sin-internet').hidden = navigator.onLine;
-}
+function mostrarAviso(texto) { $('aviso-texto').textContent = texto; $('aviso').hidden = false; }
+function ocultarAviso() { $('aviso').hidden = true; }
+function actualizarSinInternet() { $('sin-internet').hidden = navigator.onLine; pintarConexion(); }

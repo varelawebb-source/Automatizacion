@@ -230,3 +230,17 @@ code { background: #0c0e12; padding: 1px 5px; border-radius: 5px; font-size: .85
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ===== Versión Firebase ===== */
+.formulario-login { text-align: left; margin-top: 12px; }
+.boton-enlace {
+  background: none; border: none; color: var(--suave);
+  text-decoration: underline; cursor: pointer; font-size: .95rem; padding: 8px;
+}
+.selector-porton { display: flex; flex-direction: column; gap: 6px; font-size: .95rem; }
+.dispositivo-texto { display: block; font-size: .8rem; margin-top: 2px; }
+.uid {
+  flex: 1; display: block; padding: 10px; word-break: break-all;
+  font-size: .85rem; user-select: all;
+}
+select.campo { appearance: auto; }

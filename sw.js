@@ -1,24 +1,26 @@
 /* Service worker: guarda la interfaz para que abra sin internet.
-   El control MQTT usa WebSocket, que NO pasa por aquí: sin internet, el botón no hace nada. */
+   Firebase usa conexiones en tiempo real que NO pasan por aquí: sin internet, el botón no hace nada. */
 
-const VERSION = 'varela-v3'; // cambia este número cada vez que subas cambios
-const MQTT_CDN = 'https://cdn.jsdelivr.net/npm/mqtt@5.11.0/dist/mqtt.min.js';
+const VERSION = 'varela-fb-1'; // cambia este número cada vez que subas cambios
+const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const ARCHIVOS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './firebase-config.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
 ];
+const SDK_ARCHIVOS = ['firebase-app.js', 'firebase-auth.js', 'firebase-database.js'].map((f) => SDK + f);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(VERSION).then(async (cache) => {
       await cache.addAll(ARCHIVOS);
-      try { await cache.add(MQTT_CDN); } catch (e) { /* sin internet al instalar: se guardará después */ }
+      try { await cache.addAll(SDK_ARCHIVOS); } catch (e) { /* se guardarán después */ }
     }).then(() => self.skipWaiting())
   );
 });
@@ -31,16 +33,13 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Estrategia "primero la red": si hay internet usa lo más nuevo y lo guarda;
-// si no hay, usa la copia guardada.
+// "Primero la red": usa lo más nuevo si hay internet; si no, la copia guardada.
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
-
-  const url = new URL(req.url);
-  const esPropio = url.origin === self.location.origin;
-  const esLibreria = req.url === MQTT_CDN;
-  if (!esPropio && !esLibreria) return;
+  const esPropio = new URL(req.url).origin === self.location.origin;
+  const esSdk = req.url.startsWith(SDK);
+  if (!esPropio && !esSdk) return;
 
   event.respondWith(
     fetch(req)
