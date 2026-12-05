@@ -1,7 +1,7 @@
 /* Service worker: guarda la interfaz para que abra sin internet.
    Firebase usa conexiones en tiempo real que NO pasan por aquí: sin internet, el botón no hace nada. */
 
-const VERSION = 'varela-fb-1'; // cambia este número cada vez que subas cambios
+const VERSION = 'varela-fb-2'; // cambia este número cada vez que subas cambios
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const ARCHIVOS = [
   './',
@@ -41,8 +41,11 @@ self.addEventListener('fetch', (event) => {
   const esSdk = req.url.startsWith(SDK);
   if (!esPropio && !esSdk) return;
 
+  // Para los archivos de la app, pregunta SIEMPRE a GitHub si hay versión nueva (no usa copias viejas).
+  const pedido = esPropio ? fetch(req.url, { cache: 'no-cache' }) : fetch(req);
+
   event.respondWith(
-    fetch(req)
+    pedido
       .then((resp) => {
         if (resp && (resp.ok || resp.type === 'opaque')) {
           const copia = resp.clone();
