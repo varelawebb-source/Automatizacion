@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0d10">
-  <meta name="description" content="Varela Automation: control de portón con Firebase">
+  <meta name="description" content="Varela Automation: control total, desde tu celular">
   <title>Varela Automation</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png">
@@ -52,8 +52,7 @@
   <!-- ============ CARGANDO ============ -->
   <section id="pantalla-cargando" class="pantalla pantalla-centrada">
     <div class="centro">
-      <span class="logo-caja"><svg class="ico" width="32" height="32"><use href="#i-porton"/></svg></span>
-      <p class="marca">Varela Automation</p>
+      <p class="marca-grande">Varela<br><span>Automation</span></p>
       <p id="cargando-texto" class="texto-suave">Cargando…</p>
     </div>
   </section>
@@ -61,9 +60,8 @@
   <!-- ============ INICIO DE SESIÓN / CREAR CUENTA ============ -->
   <section id="pantalla-login" class="pantalla" hidden>
     <div class="centro login-cabeza">
-      <span class="logo-caja"><svg class="ico" width="32" height="32"><use href="#i-porton"/></svg></span>
-      <h1 id="login-titulo" class="titulo">Bienvenida de vuelta</h1>
-      <p id="login-subtitulo" class="texto-suave">Entra con tu correo para abrir tus portones.</p>
+      <h1 id="login-titulo" class="marca-grande">Varela<br><span>Automation</span></h1>
+      <p id="login-subtitulo" class="texto-suave lema">Control total, desde tu celular.</p>
     </div>
 
     <div class="segmentado" role="tablist" aria-label="Elegir">
@@ -175,9 +173,8 @@ Tu sesión sigue abierta.</p>
         <button id="boton-abrir" class="boton-abrir" type="button" disabled>
           <span class="anillo" aria-hidden="true"></span>
           <span class="boton-contenido">
-            <svg class="ico" width="40" height="40" aria-hidden="true"><use href="#i-porton"/></svg>
-            <span class="boton-titulo">Abrir portón</span>
-            <small id="boton-ayuda">Mantén presionado 1 segundo</small>
+            <span class="boton-titulo">ABRIR</span>
+            <small id="boton-ayuda">Mantén presionado</small>
           </span>
         </button>
         <p id="ultimo-resultado" class="resultado" aria-live="polite"></p>
@@ -300,16 +297,6 @@ Tu sesión sigue abierta.</p>
       </div>
     </div>
 
-    <div class="tarjeta formulario">
-      <div class="titulo-con-icono">
-        <svg class="ico acento-txt" width="22" height="22"><use href="#i-candado"/></svg>
-        <h2>Bloquear ahora</h2>
-      </div>
-      <p class="texto-suave chico">Deja la app pidiendo tu PIN en este teléfono, sin cerrar tu sesión. Úsalo si
-        le prestas el teléfono a alguien. También se bloquea sola tras 5 minutos en segundo plano.</p>
-      <button id="bloquear-cuenta" class="boton boton-secundario" type="button">Bloquear</button>
-    </div>
-
     <div class="tarjeta lista-tarjeta">
       <button id="ir-admin" class="fila-lista" type="button" hidden>
         <svg class="ico acento-txt" width="20" height="20"><use href="#i-escudo"/></svg>
@@ -332,7 +319,7 @@ Tu sesión sigue abierta.</p>
       </button>
     </div>
 
-    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v1.6</p>
+    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v1.7</p>
   </section>
 
   <!-- ============ ADMINISTRACIÓN ============ -->

@@ -52,7 +52,10 @@ html, body {
 
 .centro { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
 .centro p { margin: 0; }
-.login-cabeza { margin-top: 24px; margin-bottom: 4px; }
+.login-cabeza { margin-top: 56px; margin-bottom: 14px; }
+.marca-grande { margin: 0; font-family: var(--titulos); font-weight: 700; font-size: 2.75rem; line-height: 1; letter-spacing: -0.03em; text-align: center; }
+.marca-grande span { color: var(--acento); }
+.lema { font-size: 1rem; }
 
 .logo-caja {
   width: 64px; height: 64px; border-radius: 20px;
@@ -230,8 +233,8 @@ h3 { font-size: .9rem; margin: 4px 0 0; font-weight: 600; }
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   pointer-events: none;
 }
-.boton-titulo { font-family: var(--titulos); font-size: 1.3rem; font-weight: 700; }
-.boton-contenido small { font-size: .78rem; font-weight: 600; padding: 0 18px; line-height: 1.25; }
+.boton-titulo { font-family: var(--titulos); font-size: 2.1rem; font-weight: 700; letter-spacing: .06em; line-height: 1.1; }
+.boton-contenido small { font-size: .82rem; font-weight: 600; padding: 0 18px; line-height: 1.25; }
 
 /* Anillo que se llena mientras mantienes presionado */
 .anillo {
@@ -357,23 +360,24 @@ h3 { font-size: .9rem; margin: 4px 0 0; font-weight: 600; }
   font-size: .76rem; white-space: pre-wrap; word-break: break-all;
 }
 
-/* ===== Barra de abajo (flotante) ===== */
+/* ===== Barra de abajo (estilo Spotify: sin caja, fondo que oscurece hacia abajo) ===== */
 .barra {
   position: fixed; z-index: 5;
-  left: 50%; transform: translateX(-50%);
-  bottom: calc(16px + env(safe-area-inset-bottom));
-  width: min(calc(100% - 32px), 488px);
+  left: 0; right: 0; bottom: 0;
   display: grid; grid-template-columns: repeat(4, 1fr);
-  padding: 8px; border-radius: 22px;
-  background: rgba(21, 24, 29, .94); border: 1px solid #23272f;
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  padding: 30px max(8px, calc((100% - 520px) / 2)) calc(14px + env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,.9) 42%, #000 100%);
+  pointer-events: none;
 }
 .barra-item {
-  display: flex; flex-direction: column; align-items: center; gap: 3px;
-  padding: 8px 0; min-height: 52px; border: none; border-radius: 14px; background: transparent;
-  color: var(--apagado); font: 500 .72rem Inter, sans-serif; cursor: pointer;
+  pointer-events: auto;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 6px 0; min-height: 52px; border: none; background: transparent;
+  color: #b3b3b3; font: 500 .72rem Inter, sans-serif; cursor: pointer;
 }
-.barra-item.activo { background: var(--acento-fondo); color: var(--acento); font-weight: 600; }
+.barra-item .ico { width: 24px; height: 24px; }
+.barra-item.activo { color: #ffffff; font-weight: 700; }
+.barra-item.activo .ico { stroke-width: 2.4; }
 
 /* ===== Avisos ===== */
 .aviso, .sin-internet {

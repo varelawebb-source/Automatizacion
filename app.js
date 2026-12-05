@@ -21,6 +21,7 @@ const CLAVES = {
   intentos: 'varela.intentos',
   ultimoPorton: 'varela.ultimoPorton',
   titulo: 'varela.titulo',
+  pinLargo: 'varela.pinLargo',
 };
 const SESION = 'varela.sesion';
 const BLOQUEO_MS = 3000;
@@ -151,7 +152,6 @@ function conectarEventos() {
   document.addEventListener('keydown', teclaFisicaPin);
   $('ir-inicio').addEventListener('click', () => mostrar('pantalla-principal'));
   $('ir-historial').addEventListener('click', () => mostrar('pantalla-historial'));
-  $('bloquear-cuenta').addEventListener('click', bloquearApp);
   $('editar-titulo').addEventListener('click', editarTitulo);
   $('form-titulo').addEventListener('submit', guardarTitulo);
   $('titulo-campo').addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarEdicionTitulo(); });
@@ -202,10 +202,9 @@ function conectarEventos() {
 // =========================================================
 function ponerModoRegistro(registro) {
   modoRegistro = registro;
-  $('login-titulo').textContent = registro ? 'Crea tu cuenta' : 'Bienvenida de vuelta';
   $('login-subtitulo').textContent = registro
-    ? 'Con tu cuenta podrás activar tu dispositivo con el código que te entregamos.'
-    : 'Entra con tu correo para abrir tus portones.';
+    ? 'Crea tu cuenta para activar tu dispositivo.'
+    : 'Control total, desde tu celular.';
   $('login-boton').textContent = registro ? 'Crear cuenta' : 'Entrar';
   $('seg-entrar').classList.toggle('activo', !registro);
   $('seg-crear').classList.toggle('activo', registro);
@@ -333,9 +332,18 @@ function textosPin() {
   $('pin-olvide').hidden = modoCrearPin;
 }
 
+function largoPin() {
+  // Cuántos números tiene el PIN guardado (para desbloquear apenas escribes el último)
+  if (modoCrearPin) return 0;
+  const n = parseInt(localStorage.getItem(CLAVES.pinLargo) || '0', 10);
+  return n >= 4 && n <= 6 ? n : 0;
+}
+
 function pintarPuntosPin() {
   const caja = $('pin-puntos');
-  const total = Math.max(4, pinTecleado.length);
+  const total = largoPin() || Math.max(4, pinTecleado.length);
+  // Si ya sabemos el largo, el ✓ sobra: se desbloquea solo
+  $('pin-boton').style.visibility = largoPin() ? 'hidden' : 'visible';
   caja.innerHTML = '';
   for (let i = 0; i < total; i++) {
     const p = document.createElement('span');
@@ -347,12 +355,15 @@ function pintarPuntosPin() {
 }
 
 function teclearPin(d) {
-  if (pinTecleado.length >= 6) return;
+  if (revisandoPin || pinTecleado.length >= (largoPin() || 6)) return;
   $('pin-error').textContent = '';
   pinTecleado += d;
   pintarPuntosPin();
-  // Con 6 números ya no caben más: se envía solo
-  if (pinTecleado.length === 6) enviarPin();
+  // Se envía solo: al llegar al largo del PIN guardado, o con 6 números (no caben más)
+  const largo = largoPin();
+  if ((largo && pinTecleado.length === largo) || pinTecleado.length === 6) {
+    setTimeout(() => enviarPin('auto'), 120); // un instante para que se vea el último punto
+  }
 }
 
 function borrarPin() {
@@ -378,10 +389,12 @@ function errorPin(t) {
 
 let revisandoPin = false;
 async function enviarPin(ev) {
-  if (ev) ev.preventDefault();
+  const auto = ev === 'auto';
+  if (ev && ev.preventDefault) ev.preventDefault();
   if (revisandoPin) return;
   const pin = pinTecleado;
   if (!/^\d{4,6}$/.test(pin)) {
+    if (auto) return;
     $('pin-error').textContent = 'El PIN debe tener entre 4 y 6 números.';
     return;
   }
@@ -402,6 +415,7 @@ async function enviarPin(ev) {
     const salt = aHex(crypto.getRandomValues(new Uint8Array(16)));
     localStorage.setItem(CLAVES.pinSalt, salt);
     localStorage.setItem(CLAVES.pinHash, await hashPin(pin, salt));
+    localStorage.setItem(CLAVES.pinLargo, String(pin.length));
     guardar(CLAVES.intentos, { fallos: 0, hasta: 0 });
     pinTecleado = '';
     return entrar();
@@ -417,6 +431,7 @@ async function enviarPin(ev) {
 
   if (hash === localStorage.getItem(CLAVES.pinHash)) {
     guardar(CLAVES.intentos, { fallos: 0, hasta: 0 });
+    localStorage.setItem(CLAVES.pinLargo, String(pin.length)); // desde ahora se desbloquea solo
     pinTecleado = '';
     entrar();
   } else {
@@ -444,6 +459,7 @@ function cambiarPin() {
   if (!confirm('¿Quieres crear un PIN nuevo? El actual dejará de funcionar.')) return;
   localStorage.removeItem(CLAVES.pinHash);
   localStorage.removeItem(CLAVES.pinSalt);
+  localStorage.removeItem(CLAVES.pinLargo);
   bloquearApp();
 }
 
@@ -478,7 +494,7 @@ function entrar() {
   desuscribirGeneral.push(onValue(ref(db, `usuarios/${usuario.uid}/portones`), (s) => {
     portones = s.val() || {};
     pintarSelector();
-  }, (err) => mostrarAviso('No se pudo leer tu lista de portones: ' + err.message)));
+  }, (err) => mostrarAviso('No se pudo leer tu lista de dispositivos: ' + err.message)));
 }
 
 function detenerTodo() {
@@ -556,7 +572,7 @@ function pintarSelector() {
   for (const id of ids) {
     const op = document.createElement('option');
     op.value = id;
-    op.textContent = (resumenPortones[id] && resumenPortones[id].nombre) || 'Portón';
+    op.textContent = (resumenPortones[id] && resumenPortones[id].nombre) || 'Dispositivo';
     select.append(op);
   }
 
@@ -567,9 +583,9 @@ function pintarSelector() {
     detenerLista();
     claveLista = clave;
     for (const id of ids) {
-      resumenPortones[id] = { nombre: 'Portón', estado: null };
+      resumenPortones[id] = { nombre: 'Dispositivo', estado: null };
       desuscribirLista.push(onValue(ref(db, `portones/${id}/nombre`), (s) => {
-        resumenPortones[id].nombre = s.val() || 'Portón';
+        resumenPortones[id].nombre = s.val() || 'Dispositivo';
         pintarOtros();
       }, () => {}));
       desuscribirLista.push(onValue(ref(db, `portones/${id}/estado`), (s) => {
@@ -640,12 +656,12 @@ function seleccionarPorton(id) {
     // Si ya no es miembro (por ejemplo, lo quitaron), limpia su lista
     if (/permission/i.test(String(err && (err.code || err.message)))) {
       remove(ref(db, `usuarios/${usuario.uid}/portones/${id}`)).catch(() => {});
-      mostrarAviso('Ya no tienes acceso a uno de tus portones.');
+      mostrarAviso('Ya no tienes acceso a uno de tus dispositivos.');
     }
   };
 
   desuscribirPorton.push(onValue(ref(db, `${base}/nombre`), (s) => {
-    datosPorton.nombre = s.val() || 'Portón';
+    datosPorton.nombre = s.val() || 'Dispositivo';
     $('porton-nombre').textContent = datosPorton.nombre;
     $('personas-de').textContent = 'Quién puede abrir ' + datosPorton.nombre;
     $('historial-de').textContent = datosPorton.nombre + ' · últimas 50 aperturas';
@@ -789,9 +805,9 @@ function actualizarBoton() {
 
   if (!navigator.onLine) ayuda.textContent = 'Sin internet';
   else if (!conectado) ayuda.textContent = 'Conectando con Firebase…';
-  else if (!portonId) ayuda.textContent = 'Sin portón asignado';
+  else if (!portonId) ayuda.textContent = 'Sin dispositivo asignado';
   else if (enBloqueo) ayuda.textContent = `Espera ${Math.ceil((bloqueoHasta - Date.now()) / 1000)} s`;
-  else ayuda.textContent = 'Mantén presionado 1 segundo';
+  else ayuda.textContent = 'Mantén presionado';
 }
 
 function iniciarBloqueo() {
@@ -838,7 +854,7 @@ async function abrirPorton() {
     resultado: 'Enviado, esperando confirmación…',
   }).catch(() => {});
 
-  $('ultimo-resultado').textContent = 'Comando enviado, esperando al portón…';
+  $('ultimo-resultado').textContent = 'Orden enviada, esperando al equipo…';
   esperandoId = id;
   if (estadoPorton && estadoPorton.ultimoComandoId === id) { confirmar(id); return; }
 
@@ -847,8 +863,8 @@ async function abrirPorton() {
   timerConfirmacion = setTimeout(() => {
     if (esperandoId !== id) return;
     esperandoId = null;
-    $('ultimo-resultado').textContent = '⚠️ El portón no respondió. ¿Está encendido y conectado?';
-    update(ref(db, `portones/${pid}/historial/${id}`), { resultado: 'Enviado, pero el portón no confirmó' })
+    $('ultimo-resultado').textContent = '⚠️ El equipo no respondió. ¿Está encendido y conectado?';
+    update(ref(db, `portones/${pid}/historial/${id}`), { resultado: 'Enviado, pero el equipo no confirmó' })
       .catch(() => {});
   }, CONFIRMACION_MS);
 }
@@ -856,8 +872,8 @@ async function abrirPorton() {
 function confirmar(id) {
   esperandoId = null;
   clearTimeout(timerConfirmacion);
-  $('ultimo-resultado').textContent = '✅ El portón confirmó la apertura';
-  update(ref(db, `portones/${portonId}/historial/${id}`), { resultado: 'Confirmado: el portón se abrió' })
+  $('ultimo-resultado').textContent = '✅ El equipo confirmó la apertura';
+  update(ref(db, `portones/${portonId}/historial/${id}`), { resultado: 'Confirmado: se abrió' })
     .catch(() => {});
 }
 
@@ -943,8 +959,8 @@ function pintarHistorial(lista) {
     quien.textContent = yo ? `Tú ${textosTu[tipo]}` : `${nombreCorto(r.correo)} ${textos[tipo]}`;
     const que = document.createElement('span');
     que.className = 'que';
-    que.textContent = tipo === 'ok' ? 'Confirmada por el portón'
-      : (tipo === 'error' ? 'El portón no respondió' : String(r.resultado || 'Esperando confirmación'));
+    que.textContent = tipo === 'ok' ? 'Confirmada por el equipo'
+      : (tipo === 'error' ? 'El equipo no respondió' : String(r.resultado || 'Esperando confirmación'));
     info.append(quien, que);
     const hora = document.createElement('span');
     hora.className = 'hora';
@@ -988,7 +1004,7 @@ async function activarCodigo(ev) {
     const snap = await get(ref(db, `codigos/${codigo}`));
     if (!snap.exists()) return error('Ese código no existe. Revisa que esté bien escrito.');
     const { porton, tipo } = snap.val();
-    if (portones[porton]) return error('Ya tienes este portón en tu cuenta.');
+    if (portones[porton]) return error('Ya tienes este dispositivo en tu cuenta.');
 
     const uid = usuario.uid;
     const cambios = {
@@ -1044,8 +1060,8 @@ function pintarPantallaPorton() {
   campo.disabled = !dueno;
   $('guardar-nombre').hidden = !dueno;
   $('porton-rol').textContent = dueno
-    ? 'Eres el dueño de este portón.'
-    : 'Eres miembro de este portón. Solo el dueño puede cambiar el nombre e invitar personas.';
+    ? 'Eres el dueño de este dispositivo.'
+    : 'Eres miembro de este dispositivo. Solo el dueño puede cambiar el nombre e invitar personas.';
   $('caja-invitar').hidden = !dueno;
   $('caja-salir').hidden = dueno;
 
@@ -1146,9 +1162,9 @@ async function crearInvitacion() {
 
 async function compartirInvitacion() {
   const codigo = $('invitacion-codigo').textContent;
-  const texto = `Te invito a mi portón "${datosPorton.nombre}" en Varela Automation.\n` +
+  const texto = `Te invito a "${datosPorton.nombre}" en Varela Automation.\n` +
     `1) Abre ${location.origin}${location.pathname}\n2) Crea tu cuenta\n` +
-    `3) Toca "Agregar portón" y escribe el código: ${codigo}\n(Vale por 24 horas y para una sola persona.)`;
+    `3) Toca "Agregar dispositivo" y escribe el código: ${codigo}\n(Vale por 24 horas y para una sola persona.)`;
   if (navigator.share) {
     try { await navigator.share({ title: 'Invitación Varela Automation', text: texto }); } catch { /* cancelado */ }
   } else {
@@ -1166,7 +1182,7 @@ async function cancelarInvitacion(codigo) {
 }
 
 async function quitarMiembro(uid, correo) {
-  if (!confirm(`¿Quitar el acceso de ${correo || 'esta persona'}? Ya no podrá abrir el portón.`)) return;
+  if (!confirm(`¿Quitar el acceso de ${correo || 'esta persona'}? Ya no podrá usar este dispositivo.`)) return;
   try {
     await update(ref(db), {
       [`portones/${portonId}/miembros/${uid}`]: null,
@@ -1176,7 +1192,7 @@ async function quitarMiembro(uid, correo) {
 }
 
 async function salirDelPorton() {
-  if (!confirm('¿Salir de este portón? Para volver, el dueño tendrá que invitarte otra vez.')) return;
+  if (!confirm('¿Salir de este dispositivo? Para volver, el dueño tendrá que invitarte otra vez.')) return;
   const pid = portonId;
   try {
     await update(ref(db), {
@@ -1235,7 +1251,7 @@ function textoEsp32(pid, d) {
 
 async function crearPortonAdmin(ev) {
   ev.preventDefault();
-  const nombre = $('nuevo-nombre').value.trim().slice(0, 40) || 'Portón';
+  const nombre = $('nuevo-nombre').value.trim().slice(0, 40) || 'Dispositivo';
   $('admin-error').textContent = '';
   $('nuevo-boton').disabled = true;
 
@@ -1262,7 +1278,7 @@ async function crearPortonAdmin(ev) {
     $('res-codigo').textContent = formatoCodigo(codigo);
     $('res-esp32').textContent = textoEsp32(pid, { correo: correoDisp, clave: claveDisp });
     $('admin-resultado').hidden = false;
-    $('nuevo-nombre').value = 'Portón';
+    $('nuevo-nombre').value = 'Dispositivo';
   } catch (e) {
     $('admin-error').textContent = e.code && e.code.startsWith('auth/') ? traducirErrorAuth(e) : traducirErrorDb(e);
   } finally {
