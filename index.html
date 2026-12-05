@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="description" content="Varela Automation: control de portón por MQTT (proyecto de práctica)">
+  <title>Varela Automation</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Varela Automation">
+  <meta name="application-name" content="Varela Automation">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="styles.css">
+  <!-- Librería MQTT.js (versión 5.x) desde CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+
+  <!-- Aviso global de errores / sin internet -->
+  <div id="aviso" class="aviso" role="alert" hidden>
+    <span id="aviso-texto"></span>
+    <button id="aviso-cerrar" class="aviso-cerrar" aria-label="Cerrar aviso">✕</button>
+  </div>
+  <div id="sin-internet" class="sin-internet" hidden>
+    Sin internet: la app se ve, pero el botón no funciona hasta que vuelva la conexión.
+  </div>
+
+  <!-- ============ PANTALLA PIN ============ -->
+  <section id="pantalla-pin" class="pantalla pantalla-centrada" hidden>
+    <div class="tarjeta tarjeta-pin">
+      <img src="icons/icon-192.png" alt="" class="logo">
+      <p class="marca">Varela Automation</p>
+      <h1 id="pin-titulo">Ingresa tu PIN</h1>
+      <p id="pin-subtitulo" class="texto-suave">Escribe tu PIN de 4 a 6 números.</p>
+      <form id="form-pin" autocomplete="off">
+        <input id="pin" class="campo campo-pin" type="password" inputmode="numeric"
+               pattern="[0-9]*" maxlength="6" placeholder="••••" aria-label="PIN" required>
+        <input id="pin2" class="campo campo-pin" type="password" inputmode="numeric"
+               pattern="[0-9]*" maxlength="6" placeholder="Repite el PIN" aria-label="Repite el PIN" hidden>
+        <p id="pin-error" class="error" role="alert"></p>
+        <button id="pin-boton" class="boton boton-primario" type="submit">Entrar</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ============ PANTALLA PRINCIPAL ============ -->
+  <section id="pantalla-principal" class="pantalla" hidden>
+    <header class="cabecera">
+      <h1>Varela Automation</h1>
+      <div class="conexion" aria-live="polite">
+        <span id="conexion-punto" class="punto punto-rojo"></span>
+        <span id="conexion-texto">Sin conexión</span>
+      </div>
+    </header>
+
+    <div class="tarjeta estado-tarjeta">
+      <span class="texto-suave">Estado del portón</span>
+      <strong id="estado-texto" class="estado estado-desconocido">Desconocido</strong>
+    </div>
+
+    <div class="zona-boton">
+      <button id="boton-abrir" class="boton-abrir" type="button" disabled>
+        <span class="anillo" aria-hidden="true"></span>
+        <span class="boton-contenido">
+          <svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true" fill="none"
+               stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M3 4v17M21 4v17M7 7v12M11 7v12M15 7v12M19 7v12M3 9h18M3 17h18"/>
+          </svg>
+          <span class="boton-titulo">Abrir portón</span>
+          <small id="boton-ayuda">Mantén presionado 1 segundo</small>
+        </span>
+      </button>
+      <p id="ultimo-resultado" class="texto-suave resultado" aria-live="polite"></p>
+    </div>
+
+    <nav class="menu">
+      <button id="ir-historial" class="boton boton-secundario" type="button">Historial</button>
+      <button id="ir-config" class="boton boton-secundario" type="button">Configuración</button>
+      <button id="bloquear" class="boton boton-secundario" type="button">Bloquear</button>
+    </nav>
+  </section>
+
+  <!-- ============ PANTALLA HISTORIAL ============ -->
+  <section id="pantalla-historial" class="pantalla" hidden>
+    <header class="cabecera">
+      <button class="volver" type="button" data-volver>← Volver</button>
+      <h1>Historial</h1>
+    </header>
+    <ul id="lista-historial" class="lista-historial"></ul>
+    <p id="historial-vacio" class="texto-suave centrado">Aún no hay aperturas registradas.</p>
+    <button id="borrar-historial" class="boton boton-peligro" type="button">Borrar historial</button>
+  </section>
+
+  <!-- ============ PANTALLA CONFIGURACIÓN ============ -->
+  <section id="pantalla-config" class="pantalla" hidden>
+    <header class="cabecera">
+      <button class="volver" type="button" data-volver>← Volver</button>
+      <h1>Configuración</h1>
+    </header>
+
+    <div class="advertencia">
+      <strong>⚠️ Solo para práctica.</strong>
+      Las credenciales se guardan en este celular (localStorage) sin cifrar.
+      Cualquiera con acceso al teléfono podría verlas. No uses esta app para un portón real
+      ni reutilices contraseñas importantes.
+    </div>
+
+    <form id="form-config" class="tarjeta formulario" autocomplete="off">
+      <label>Servidor (broker)
+        <input id="cfg-host" class="campo" type="text" placeholder="xxxxxxxx.s1.eu.hivemq.cloud"
+               autocapitalize="off" spellcheck="false" required>
+      </label>
+      <div class="fila">
+        <label>Puerto
+          <input id="cfg-puerto" class="campo" type="number" value="8884" min="1" max="65535" required>
+        </label>
+        <label>Ruta
+          <input id="cfg-ruta" class="campo" type="text" value="/mqtt" autocapitalize="off" required>
+        </label>
+      </div>
+      <label>Usuario
+        <input id="cfg-usuario" class="campo" type="text" autocapitalize="off" spellcheck="false" required>
+      </label>
+      <label>Contraseña
+        <span class="campo-con-boton">
+          <input id="cfg-clave" class="campo" type="password" required>
+          <button id="ver-clave" class="boton-mini" type="button">Ver</button>
+        </span>
+      </label>
+      <label>Tema base
+        <input id="cfg-tema" class="campo" type="text" value="casa/porton" autocapitalize="off" required>
+        <small class="texto-suave">Se usarán <code id="ej-comando">casa/porton/comando</code> y <code id="ej-estado">casa/porton/estado</code></small>
+      </label>
+      <p id="cfg-error" class="error" role="alert"></p>
+      <button class="boton boton-primario" type="submit">Guardar y conectar</button>
+    </form>
+
+    <div class="tarjeta formulario">
+      <button id="cambiar-pin" class="boton boton-secundario" type="button">Cambiar PIN</button>
+      <button id="borrar-todo" class="boton boton-peligro" type="button">Borrar todos los datos de la app</button>
+    </div>
+  </section>
+
+  <noscript>Esta app necesita JavaScript activado.</noscript>
+</body>
+</html>
