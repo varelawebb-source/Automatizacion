@@ -293,9 +293,18 @@ Tu sesión sigue abierta.</p>
       <span id="cuenta-inicial" class="avatar grande">?</span>
       <div class="perfil-texto">
         <strong id="cuenta-correo"></strong>
-        <span class="texto-suave chico">Sesión iniciada en este teléfono</span>
+        <span id="cuenta-sub" class="texto-suave chico">Sesión iniciada en este teléfono</span>
       </div>
     </div>
+
+    <form id="form-mi-nombre" class="tarjeta formulario" autocomplete="off" novalidate>
+      <h2>Tu nombre</h2>
+      <label>Así te ven las demás personas (en Personas y en el Historial)
+        <input id="mi-nombre" class="campo" type="text" maxlength="40" placeholder="Ejemplo: Rayen" autocapitalize="words">
+      </label>
+      <p id="mi-nombre-msg" class="chico" role="status"></p>
+      <button id="guardar-mi-nombre" class="boton boton-primario" type="submit">Guardar nombre</button>
+    </form>
 
     <div class="tarjeta lista-tarjeta">
       <button id="ir-admin" class="fila-lista" type="button" hidden>
@@ -319,7 +328,7 @@ Tu sesión sigue abierta.</p>
       </button>
     </div>
 
-    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v1.8</p>
+    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v1.9.1</p>
   </section>
 
   <!-- ============ ADMINISTRACIÓN ============ -->
@@ -369,6 +378,12 @@ Tu sesión sigue abierta.</p>
   </section>
 
   <!-- ============ BARRA DE ABAJO ============ -->
+  <div id="toast-accion" class="toast-accion" role="status" aria-live="polite">
+    <span class="toast-punto verde"></span>
+    <strong id="toast-titulo"></strong>
+    <span id="toast-detalle"></span>
+  </div>
+
   <nav id="barra" class="barra" aria-label="Menú principal" hidden>
     <button id="ir-inicio" class="barra-item" type="button" data-pantalla="pantalla-principal">
       <svg class="ico" width="22" height="22"><use href="#i-casa"/></svg>Inicio</button>

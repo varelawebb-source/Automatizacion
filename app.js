@@ -1,5 +1,5 @@
 /* =========================================================
-   Varela Automation — versión Firebase (Etapa 1.8, botón abrir/cerrar)
+   Varela Automation — versión Firebase (Etapa 1.9, nombres de persona)
    Registro, activación por código, invitaciones y panel de administración.
    JavaScript puro con módulos. Sin frameworks ni build.
    ========================================================= */
@@ -22,6 +22,7 @@ const CLAVES = {
   ultimoPorton: 'varela.ultimoPorton',
   titulo: 'varela.titulo',
   pinLargo: 'varela.pinLargo',
+  nombre: 'varela.nombre',
 };
 const SESION = 'varela.sesion';
 const BLOQUEO_MS = 3000;
@@ -56,7 +57,9 @@ let conectado = false;
 let desfaseServidor = 0;
 let portones = {};
 let portonId = null;
-let datosPorton = { nombre: '', dueno: null, miembros: {}, invitaciones: {} };
+let datosPorton = { nombre: '', dueno: null, miembros: {}, invitaciones: {}, nombres: {} };
+let miNombre = '';          // nombre que la persona eligió para sí misma
+let nombreSincronizado = ''; // evita reintentar la copia del nombre en bucle
 let estadoPorton = null;
 let accionEnCurso = 'abrir';
 let desuscribirPorton = [];
@@ -155,6 +158,7 @@ function conectarEventos() {
   $('ir-historial').addEventListener('click', () => mostrar('pantalla-historial'));
   $('editar-titulo').addEventListener('click', editarTitulo);
   $('form-titulo').addEventListener('submit', guardarTitulo);
+  $('form-mi-nombre').addEventListener('submit', guardarMiNombre);
   $('titulo-campo').addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarEdicionTitulo(); });
   document.querySelectorAll('.filtro').forEach((b) => b.addEventListener('click', () => {
     filtroHistorial = b.dataset.filtro;
@@ -516,6 +520,17 @@ function entrar() {
       pintarTitulo(s.val());
     }
   }, () => {}));
+  // Tu nombre (el que ven las demás personas)
+  miNombre = String(leer(CLAVES.nombre + '.' + usuario.uid, '') || '');
+  desuscribirGeneral.push(onValue(ref(db, `usuarios/${usuario.uid}/nombre`), (s) => {
+    if (typeof s.val() === 'string') {
+      miNombre = s.val();
+      guardar(CLAVES.nombre + '.' + usuario.uid, miNombre);
+      if (!$('pantalla-cuenta').hidden) pintarCuenta();
+      sincronizarNombre();
+      repintarNombres();
+    }
+  }, () => {}));
   desuscribirGeneral.push(onValue(ref(db, `usuarios/${usuario.uid}/portones`), (s) => {
     portones = s.val() || {};
     pintarSelector();
@@ -533,6 +548,8 @@ function detenerTodo() {
   portonId = null;
   conectado = false;
   esAdmin = false;
+  miNombre = '';
+  nombreSincronizado = '';
 }
 
 function detenerLista() {
@@ -574,7 +591,7 @@ function dejarPorton() {
   desuscribirPorton.forEach((f) => f());
   desuscribirPorton = [];
   estadoPorton = null;
-  datosPorton = { nombre: '', dueno: null, miembros: {}, invitaciones: {} };
+  datosPorton = { nombre: '', dueno: null, miembros: {}, invitaciones: {}, nombres: {} };
 }
 
 function pintarSelector() {
@@ -703,6 +720,13 @@ function seleccionarPorton(id) {
   desuscribirPorton.push(onValue(ref(db, `${base}/miembros`), (s) => {
     datosPorton.miembros = s.val() || {};
     if (!$('pantalla-porton').hidden) pintarPantallaPorton();
+    sincronizarNombre();
+  }, () => {}));
+
+  desuscribirPorton.push(onValue(ref(db, `${base}/nombres`), (s) => {
+    datosPorton.nombres = s.val() || {};
+    repintarNombres();
+    sincronizarNombre();
   }, () => {}));
 
   desuscribirPorton.push(onValue(ref(db, `${base}/invitaciones`), (s) => {
@@ -909,12 +933,25 @@ async function abrirPorton() {
   }, CONFIRMACION_MS);
 }
 
+// Cartelito que sale abajo unos segundos y desaparece solo
+let timerToast = null;
+function mostrarToast(titulo, detalle, color) {
+  const t = $('toast-accion');
+  t.querySelector('.toast-punto').className = 'toast-punto ' + (color || 'verde');
+  $('toast-titulo').textContent = titulo;
+  $('toast-detalle').textContent = detalle || '';
+  t.classList.add('visible');
+  clearTimeout(timerToast);
+  timerToast = setTimeout(() => t.classList.remove('visible'), 3000);
+}
+
 function confirmar(id) {
   const cerro = accionEnCurso === 'cerrar';
   esperandoId = null;
   clearTimeout(timerConfirmacion);
   actualizarBoton();
-  $('ultimo-resultado').textContent = cerro ? '✅ Listo: se cerró' : '✅ Listo: se abrió';
+  $('ultimo-resultado').textContent = '';
+  mostrarToast(cerro ? 'Cerrado' : 'Abierto', 'por ' + (miNombre || 'ti'), cerro ? 'rojo' : 'verde');
   update(ref(db, `portones/${portonId}/historial/${id}`), { resultado: cerro ? 'Confirmado: se cerró' : 'Confirmado: se abrió' })
     .catch(() => {});
 }
@@ -941,10 +978,29 @@ function tipoEvento(r) {
   const res = String(r.resultado || '');
   return res.startsWith('Confirmado') ? 'ok' : (res.includes('no confirmó') ? 'error' : 'pendiente');
 }
-function nombreCorto(correo) {
-  if (!correo) return 'Alguien';
-  if (usuario && correo === usuario.email) return 'Tú';
-  return correo.split('@')[0];
+// Nombre con el que se muestra a una persona: el que ella eligió o, si no eligió, lo que va antes de la @ del correo.
+function nombreDe(uid, correo) {
+  const n = uid && datosPorton.nombres && datosPorton.nombres[uid];
+  if (n) return n;
+  return correo ? correo.split('@')[0] : 'Alguien';
+}
+function esMio(r) {
+  return !!usuario && (r.uid ? r.uid === usuario.uid : r.correo === usuario.email);
+}
+function repintarNombres() {
+  if (!$('pantalla-porton').hidden) pintarPantallaPorton();
+  if (historialActual) pintarHistorial(historialActual);
+}
+// Copia tu nombre al dispositivo que estás mirando, para que los demás miembros lo vean.
+async function sincronizarNombre() {
+  if (!usuario || !portonId || !miNombre) return;
+  if (!datosPorton.miembros || !datosPorton.miembros[usuario.uid]) return;
+  if (datosPorton.nombres && datosPorton.nombres[usuario.uid] === miNombre) return;
+  const clave = portonId + '|' + miNombre;
+  if (nombreSincronizado === clave) return;
+  nombreSincronizado = clave;
+  try { await set(ref(db, `portones/${portonId}/nombres/${usuario.uid}`), miNombre); }
+  catch (e) { console.warn('No se pudo copiar tu nombre al dispositivo (¿publicaste las reglas nuevas?):', e); }
 }
 function etiquetaDia(ts) {
   const f = new Date(typeof ts === 'number' ? ts : Date.now());
@@ -959,13 +1015,28 @@ function horaCorta(ts) {
   return new Date(typeof ts === 'number' ? ts : Date.now()).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
 }
 
+const VERBOS = {
+  abrir:  { ok: 'abrió',  error: 'intentó abrir',  pendiente: 'envió la orden' },
+  cerrar: { ok: 'cerró',  error: 'intentó cerrar', pendiente: 'envió la orden' },
+};
+const VERBOS_TU = {
+  abrir:  { ok: 'abriste',  error: 'intentaste abrir',  pendiente: 'enviaste la orden' },
+  cerrar: { ok: 'cerraste', error: 'intentaste cerrar', pendiente: 'enviaste la orden' },
+};
+// "Tú abriste", "Rayen cerró"… sale del historial compartido, así que se ve igual en todos los teléfonos.
+function fraseEvento(r) {
+  const yo = esMio(r);
+  const v = (yo ? VERBOS_TU : VERBOS)[r.accion === 'cerrar' ? 'cerrar' : 'abrir'][tipoEvento(r)];
+  return yo ? `Tú ${v}` : `${nombreDe(r.uid, r.correo)} ${v}`;
+}
+
 function pintarHistorial(lista) {
   historialActual = lista;
-  // Última apertura (en la pantalla de inicio)
+  // Línea bajo el botón (pantalla de inicio): el último movimiento, igual para todos
   const ultima = lista[0];
   $('ultima-apertura').textContent = ultima
-    ? `Última vez: ${nombreCorto(ultima.correo)}, ${etiquetaDia(ultima.ts).toLowerCase()} ${horaCorta(ultima.ts)}` +
-      (tipoEvento(ultima) === 'ok' ? ' · confirmada' : '')
+    ? `${fraseEvento(ultima)} · ${etiquetaDia(ultima.ts).toLowerCase()} ${horaCorta(ultima.ts)}` +
+      (tipoEvento(ultima) === 'error' ? ' · sin confirmar' : '')
     : '';
 
   const caja = $('lista-historial');
@@ -975,17 +1046,7 @@ function pintarHistorial(lista) {
   $('historial-vacio').textContent = lista.length === 0 ? 'Aún no hay movimientos registrados.' : 'No hay registros con este filtro.';
 
   let grupo = null, diaActual = null;
-  const verbos = {
-    abrir:  { ok: 'abrió',  error: 'intentó abrir',  pendiente: 'envió la orden' },
-    cerrar: { ok: 'cerró',  error: 'intentó cerrar', pendiente: 'envió la orden' },
-  };
-  const verbosTu = {
-    abrir:  { ok: 'abriste', error: 'intentaste abrir',  pendiente: 'enviaste la orden' },
-    cerrar: { ok: 'cerraste', error: 'intentaste cerrar', pendiente: 'enviaste la orden' },
-  };
   for (const r of filtrada) {
-    const textos = verbos[r.accion === 'cerrar' ? 'cerrar' : 'abrir'];
-    const textosTu = verbosTu[r.accion === 'cerrar' ? 'cerrar' : 'abrir'];
     const dia = etiquetaDia(r.ts);
     if (dia !== diaActual) {
       diaActual = dia;
@@ -1001,12 +1062,11 @@ function pintarHistorial(lista) {
     fila.className = 'evento';
     const ic = document.createElement('span');
     ic.className = 'icono-evento ' + tipo;
-    ic.textContent = (r.correo || '?').charAt(0).toUpperCase();
+    ic.textContent = (esMio(r) && miNombre ? miNombre : nombreDe(r.uid, r.correo)).charAt(0).toUpperCase();
     const info = document.createElement('div');
     const quien = document.createElement('span');
     quien.className = 'quien';
-    const yo = usuario && r.correo === usuario.email;
-    quien.textContent = yo ? `Tú ${textosTu[tipo]}` : `${nombreCorto(r.correo)} ${textos[tipo]}`;
+    quien.textContent = fraseEvento(r);
     const que = document.createElement('span');
     que.className = 'que';
     que.textContent = tipo === 'ok' ? 'Confirmada por el equipo'
@@ -1124,11 +1184,11 @@ function pintarPantallaPorton() {
     const li = document.createElement('li');
     const av = document.createElement('span');
     av.className = 'avatar' + (i % 4 ? ' c' + (i % 4) : '');
-    av.textContent = (m.correo || '?').charAt(0);
+    av.textContent = nombreDe(uid, m.correo).charAt(0).toUpperCase();
     const info = document.createElement('div');
     info.className = 'info';
     const n = document.createElement('strong');
-    n.textContent = (m.correo ? m.correo.split('@')[0] : uid) + (uid === usuario.uid ? ' (tú)' : '');
+    n.textContent = nombreDe(uid, m.correo) + (uid === usuario.uid ? ' (tú)' : '');
     const d = document.createElement('span');
     d.textContent = m.correo || '';
     info.append(n, d);
@@ -1257,12 +1317,46 @@ async function salirDelPorton() {
 // =========================================================
 // CUENTA
 // =========================================================
-function abrirCuenta() {
-  $('cuenta-correo').textContent = usuario ? usuario.email : '';
+function pintarCuenta() {
+  const correo = usuario ? usuario.email || '' : '';
+  $('cuenta-correo').textContent = miNombre || correo;
+  $('cuenta-sub').textContent = miNombre ? correo : 'Sesión iniciada en este teléfono';
   $('cuenta-uid').textContent = usuario ? usuario.uid : '';
-  $('cuenta-inicial').textContent = usuario && usuario.email ? usuario.email.charAt(0).toUpperCase() : '?';
+  $('cuenta-inicial').textContent = (miNombre || correo || '?').charAt(0).toUpperCase();
+  if (document.activeElement !== $('mi-nombre')) $('mi-nombre').value = miNombre;
   $('ir-admin').hidden = !esAdmin;
+}
+function abrirCuenta() {
+  $('mi-nombre-msg').textContent = '';
+  pintarCuenta();
   mostrar('pantalla-cuenta');
+}
+async function guardarMiNombre(ev) {
+  ev.preventDefault();
+  const msg = $('mi-nombre-msg');
+  const n = $('mi-nombre').value.trim().replace(/\s+/g, ' ');
+  msg.className = 'chico error';
+  if (n.length < 1) { msg.textContent = 'Escribe cómo quieres que te llamen.'; return; }
+  if (n.length > 30) { msg.textContent = 'Máximo 30 letras (llevas ' + n.length + ').'; return; }
+  $('guardar-mi-nombre').disabled = true;
+  try {
+    await set(ref(db, `usuarios/${usuario.uid}/nombre`), n);
+    miNombre = n;
+    guardar(CLAVES.nombre + '.' + usuario.uid, n);
+    // Copia el nombre a cada dispositivo donde participas (si alguno falla, no importa: se reintenta al abrirlo)
+    const copias = Object.keys(portones || {}).map((pid) =>
+      set(ref(db, `portones/${pid}/nombres/${usuario.uid}`), n).catch(() => {}));
+    await Promise.all(copias);
+    nombreSincronizado = '';
+    pintarCuenta();
+    repintarNombres();
+    msg.className = 'chico texto-suave';
+    msg.textContent = 'Listo, ahora te ven como "' + n + '".';
+  } catch (e) {
+    msg.textContent = traducirErrorDb(e);
+  } finally {
+    $('guardar-mi-nombre').disabled = false;
+  }
 }
 
 // =========================================================
