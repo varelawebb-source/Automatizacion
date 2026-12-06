@@ -33,6 +33,7 @@ const AUTOBLOQUEO_MS = 5 * 60 * 1000;
 const INVITACION_MS = 24 * 60 * 60 * 1000;
 const MAX_FALLOS_PIN = 5;
 const TITULO_DEFECTO = 'Mis dispositivos';
+const NOMBRE_MAX = 15; // largo máximo del nombre de persona
 const PANTALLAS_BARRA = ['pantalla-principal', 'pantalla-historial', 'pantalla-porton', 'pantalla-cuenta'];
 const ALFABETO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I para no confundir
 
@@ -159,6 +160,7 @@ function conectarEventos() {
   $('editar-titulo').addEventListener('click', editarTitulo);
   $('form-titulo').addEventListener('submit', guardarTitulo);
   $('form-mi-nombre').addEventListener('submit', guardarMiNombre);
+  $('borrar-historial').addEventListener('click', borrarHistorial);
   $('titulo-campo').addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarEdicionTitulo(); });
   document.querySelectorAll('.filtro').forEach((b) => b.addEventListener('click', () => {
     filtroHistorial = b.dataset.filtro;
@@ -715,6 +717,7 @@ function seleccionarPorton(id) {
   desuscribirPorton.push(onValue(ref(db, `${base}/dueno`), (s) => {
     datosPorton.dueno = s.val();
     if (!$('pantalla-porton').hidden) pintarPantallaPorton();
+    actualizarBorrarHistorial();
   }, () => {}));
 
   desuscribirPorton.push(onValue(ref(db, `${base}/miembros`), (s) => {
@@ -951,7 +954,7 @@ function confirmar(id) {
   clearTimeout(timerConfirmacion);
   actualizarBoton();
   $('ultimo-resultado').textContent = '';
-  mostrarToast(cerro ? 'Cerrado' : 'Abierto', 'por ' + (miNombre || 'ti'), cerro ? 'rojo' : 'verde');
+  mostrarToast(cerro ? 'Cerrado' : 'Abierto', 'por ' + (miNombre ? miNombre.slice(0, NOMBRE_MAX) : 'ti'), cerro ? 'rojo' : 'verde');
   update(ref(db, `portones/${portonId}/historial/${id}`), { resultado: cerro ? 'Confirmado: se cerró' : 'Confirmado: se abrió' })
     .catch(() => {});
 }
@@ -981,7 +984,7 @@ function tipoEvento(r) {
 // Nombre con el que se muestra a una persona: el que ella eligió o, si no eligió, lo que va antes de la @ del correo.
 function nombreDe(uid, correo) {
   const n = uid && datosPorton.nombres && datosPorton.nombres[uid];
-  if (n) return n;
+  if (n) return String(n).slice(0, NOMBRE_MAX);
   return correo ? correo.split('@')[0] : 'Alguien';
 }
 function esMio(r) {
@@ -1030,8 +1033,27 @@ function fraseEvento(r) {
   return yo ? `Tú ${v}` : `${nombreDe(r.uid, r.correo)} ${v}`;
 }
 
+// Solo el dueño del dispositivo puede borrar el historial (las reglas de Firebase también lo exigen).
+function actualizarBorrarHistorial() {
+  $('borrar-historial').hidden = !(soyDueno() && historialActual && historialActual.length > 0);
+}
+async function borrarHistorial() {
+  if (!portonId || !soyDueno()) return;
+  if (!confirm(`¿Borrar todo el historial de "${datosPorton.nombre}"?\nNo se puede deshacer.`)) return;
+  $('borrar-historial').disabled = true;
+  try {
+    await remove(ref(db, `portones/${portonId}/historial`));
+    mostrarAviso('Historial borrado.');
+  } catch (e) {
+    mostrarAviso(traducirErrorDb(e));
+  } finally {
+    $('borrar-historial').disabled = false;
+  }
+}
+
 function pintarHistorial(lista) {
   historialActual = lista;
+  actualizarBorrarHistorial();
   // Línea bajo el botón (pantalla de inicio): el último movimiento, igual para todos
   const ultima = lista[0];
   $('ultima-apertura').textContent = ultima
@@ -1337,7 +1359,7 @@ async function guardarMiNombre(ev) {
   const n = $('mi-nombre').value.trim().replace(/\s+/g, ' ');
   msg.className = 'chico error';
   if (n.length < 1) { msg.textContent = 'Escribe cómo quieres que te llamen.'; return; }
-  if (n.length > 30) { msg.textContent = 'Máximo 30 letras (llevas ' + n.length + ').'; return; }
+  if (n.length > NOMBRE_MAX) { msg.textContent = `Máximo ${NOMBRE_MAX} letras (llevas ${n.length}).`; return; }
   $('guardar-mi-nombre').disabled = true;
   try {
     await set(ref(db, `usuarios/${usuario.uid}/nombre`), n);

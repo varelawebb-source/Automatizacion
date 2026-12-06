@@ -200,6 +200,7 @@ Tu sesión sigue abierta.</p>
     </div>
     <div id="lista-historial" class="columna-chica"></div>
     <p id="historial-vacio" class="texto-suave centrado">Aún no hay aperturas registradas.</p>
+    <button id="borrar-historial" class="boton boton-peligro" type="button" hidden>Borrar historial</button>
   </section>
 
   <!-- ============ PERSONAS (nombre, personas e invitaciones) ============ -->
@@ -299,8 +300,8 @@ Tu sesión sigue abierta.</p>
 
     <form id="form-mi-nombre" class="tarjeta formulario" autocomplete="off" novalidate>
       <h2>Tu nombre</h2>
-      <label>Así te ven las demás personas (en Personas y en el Historial)
-        <input id="mi-nombre" class="campo" type="text" maxlength="40" placeholder="Ejemplo: Rayen" autocapitalize="words">
+      <label>Así te ven las demás personas (máximo 15 letras)
+        <input id="mi-nombre" class="campo" type="text" maxlength="15" autocapitalize="words">
       </label>
       <p id="mi-nombre-msg" class="chico" role="status"></p>
       <button id="guardar-mi-nombre" class="boton boton-primario" type="submit">Guardar nombre</button>
@@ -328,7 +329,7 @@ Tu sesión sigue abierta.</p>
       </button>
     </div>
 
-    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v1.9.1</p>
+    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v1.9.3</p>
   </section>
 
   <!-- ============ ADMINISTRACIÓN ============ -->
