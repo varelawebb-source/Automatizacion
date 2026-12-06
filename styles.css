@@ -227,7 +227,8 @@ h3 { font-size: .9rem; margin: 4px 0 0; font-weight: 600; }
   transition: transform .15s, box-shadow .2s;
 }
 .boton-abrir.presionando { transform: scale(.96); }
-.boton-abrir:disabled { background: #23272f; color: #6b7280; box-shadow: none; cursor: not-allowed; }
+.boton-abrir.modo-cerrar { background: radial-gradient(circle at 35% 30%, #ff6b6b, #dc2626); color: #2a0606; box-shadow: 0 16px 40px rgba(239, 68, 68, .25); }
+.boton-abrir:disabled, .boton-abrir.modo-cerrar:disabled { background: #23272f; color: #6b7280; box-shadow: none; cursor: not-allowed; }
 .boton-contenido {
   position: relative;
   display: flex; flex-direction: column; align-items: center; gap: 4px;
