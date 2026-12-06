@@ -1,5 +1,5 @@
 /* =========================================================
-   Varela Automation — versión Firebase (Etapa 1.6, diseño nuevo)
+   Varela Automation — versión Firebase (Etapa 1.8, botón abrir/cerrar)
    Registro, activación por código, invitaciones y panel de administración.
    JavaScript puro con módulos. Sin frameworks ni build.
    ========================================================= */
@@ -26,7 +26,7 @@ const CLAVES = {
 const SESION = 'varela.sesion';
 const BLOQUEO_MS = 3000;
 const MANTENER_MS = 1000;
-const CONFIRMACION_MS = 8000;
+const CONFIRMACION_MS = 15000;
 const LATIDO_MAX_MS = 90000;
 const AUTOBLOQUEO_MS = 5 * 60 * 1000;
 const INVITACION_MS = 24 * 60 * 60 * 1000;
@@ -58,6 +58,7 @@ let portones = {};
 let portonId = null;
 let datosPorton = { nombre: '', dueno: null, miembros: {}, invitaciones: {} };
 let estadoPorton = null;
+let accionEnCurso = 'abrir';
 let desuscribirPorton = [];
 let desuscribirGeneral = [];
 let desuscribirAdmin = [];
@@ -712,6 +713,7 @@ function seleccionarPorton(id) {
   desuscribirPorton.push(onValue(ref(db, `${base}/estado`), (s) => {
     estadoPorton = s.val();
     pintarEstado();
+    actualizarBoton();
     if (esperandoId && estadoPorton && estadoPorton.ultimoComandoId === esperandoId) confirmar(esperandoId);
   }, () => {}));
 
@@ -802,7 +804,7 @@ function configurarBotonAbrir() {
     clearTimeout(timer);
     timer = null;
     terminarAnimacion();
-    $('ultimo-resultado').textContent = 'Mantén presionado un segundo completo para abrir.';
+    $('ultimo-resultado').textContent = 'Mantén presionado un segundo completo.';
   };
 
   boton.addEventListener('pointerdown', (e) => {
@@ -821,16 +823,25 @@ function configurarBotonAbrir() {
   });
 }
 
+// Qué hará el botón la próxima vez: si el equipo dice "abierto" → cerrar; en cualquier otro caso → abrir.
+function accionSiguiente() {
+  return estadoPorton && estadoPorton.valor === 'abierto' ? 'cerrar' : 'abrir';
+}
+
 function actualizarBoton() {
   const boton = $('boton-abrir');
   const ayuda = $('boton-ayuda');
   const enBloqueo = Date.now() < bloqueoHasta;
+  const cierra = accionSiguiente() === 'cerrar';
+  boton.querySelector('.boton-titulo').textContent = cierra ? 'CERRAR' : 'ABRIR';
+  boton.classList.toggle('modo-cerrar', cierra);
   boton.disabled = !conectado || !portonId || enBloqueo || !navigator.onLine;
 
   if (!navigator.onLine) ayuda.textContent = 'Sin internet';
   else if (!conectado) ayuda.textContent = 'Conectando con Firebase…';
   else if (!portonId) ayuda.textContent = 'Sin dispositivo asignado';
-  else if (enBloqueo) ayuda.textContent = `Espera ${Math.ceil((bloqueoHasta - Date.now()) / 1000)} s`;
+  else if (esperandoId) ayuda.textContent = 'Enviando orden…';
+  else if (enBloqueo) ayuda.textContent = 'Un momento…';
   else ayuda.textContent = 'Mantén presionado';
 }
 
@@ -852,6 +863,8 @@ async function abrirPorton() {
   }
   iniciarBloqueo();
 
+  const accion = accionSiguiente();
+  accionEnCurso = accion;
   const base = `portones/${portonId}`;
   const id = push(ref(db, `${base}/historial`)).key;
   $('ultimo-resultado').textContent = 'Enviando comando…';
@@ -859,7 +872,7 @@ async function abrirPorton() {
   try {
     // Las reglas RECHAZAN el comando si llega con más de 10 s de atraso (por ejemplo, si quedó en cola sin internet).
     await set(ref(db, `${base}/comando`), {
-      accion: 'abrir',
+      accion,
       id,
       uid: usuario.uid,
       ts: serverTimestamp(),
@@ -875,11 +888,13 @@ async function abrirPorton() {
     ts: serverTimestamp(),
     uid: usuario.uid,
     correo: usuario.email || '',
+    accion,
     resultado: 'Enviado, esperando confirmación…',
   }).catch(() => {});
 
   $('ultimo-resultado').textContent = 'Orden enviada, esperando al equipo…';
   esperandoId = id;
+  actualizarBoton();
   if (estadoPorton && estadoPorton.ultimoComandoId === id) { confirmar(id); return; }
 
   clearTimeout(timerConfirmacion);
@@ -887,6 +902,7 @@ async function abrirPorton() {
   timerConfirmacion = setTimeout(() => {
     if (esperandoId !== id) return;
     esperandoId = null;
+    actualizarBoton();
     $('ultimo-resultado').textContent = '⚠️ El equipo no respondió. ¿Está encendido y conectado?';
     update(ref(db, `portones/${pid}/historial/${id}`), { resultado: 'Enviado, pero el equipo no confirmó' })
       .catch(() => {});
@@ -894,10 +910,12 @@ async function abrirPorton() {
 }
 
 function confirmar(id) {
+  const cerro = accionEnCurso === 'cerrar';
   esperandoId = null;
   clearTimeout(timerConfirmacion);
-  $('ultimo-resultado').textContent = '✅ El equipo confirmó la apertura';
-  update(ref(db, `portones/${portonId}/historial/${id}`), { resultado: 'Confirmado: se abrió' })
+  actualizarBoton();
+  $('ultimo-resultado').textContent = cerro ? '✅ Listo: se cerró' : '✅ Listo: se abrió';
+  update(ref(db, `portones/${portonId}/historial/${id}`), { resultado: cerro ? 'Confirmado: se cerró' : 'Confirmado: se abrió' })
     .catch(() => {});
 }
 
@@ -954,12 +972,20 @@ function pintarHistorial(lista) {
   caja.innerHTML = '';
   const filtrada = lista.filter((r) => filtroHistorial === 'todo' || tipoEvento(r) === filtroHistorial);
   $('historial-vacio').hidden = filtrada.length > 0;
-  $('historial-vacio').textContent = lista.length === 0 ? 'Aún no hay aperturas registradas.' : 'No hay registros con este filtro.';
+  $('historial-vacio').textContent = lista.length === 0 ? 'Aún no hay movimientos registrados.' : 'No hay registros con este filtro.';
 
   let grupo = null, diaActual = null;
-  const textos = { ok: 'abrió', error: 'intentó abrir', pendiente: 'envió la orden' };
-  const textosTu = { ok: 'abriste', error: 'intentaste abrir', pendiente: 'enviaste la orden' };
+  const verbos = {
+    abrir:  { ok: 'abrió',  error: 'intentó abrir',  pendiente: 'envió la orden' },
+    cerrar: { ok: 'cerró',  error: 'intentó cerrar', pendiente: 'envió la orden' },
+  };
+  const verbosTu = {
+    abrir:  { ok: 'abriste', error: 'intentaste abrir',  pendiente: 'enviaste la orden' },
+    cerrar: { ok: 'cerraste', error: 'intentaste cerrar', pendiente: 'enviaste la orden' },
+  };
   for (const r of filtrada) {
+    const textos = verbos[r.accion === 'cerrar' ? 'cerrar' : 'abrir'];
+    const textosTu = verbosTu[r.accion === 'cerrar' ? 'cerrar' : 'abrir'];
     const dia = etiquetaDia(r.ts);
     if (dia !== diaActual) {
       diaActual = dia;
