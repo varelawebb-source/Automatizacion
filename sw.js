@@ -1,7 +1,7 @@
 /* Service worker: guarda la interfaz para que abra sin internet.
    Firebase usa conexiones en tiempo real que NO pasan por aquí: sin internet, el botón no hace nada. */
 
-const VERSION = 'varela-fb-12'; // cambia este número cada vez que subas cambios
+const VERSION = 'varela-fb-15'; // cambia este número cada vez que subas cambios
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const ARCHIVOS = [
   './',
@@ -9,6 +9,7 @@ const ARCHIVOS = [
   './styles.css',
   './app.js',
   './firebase-config.js',
+  './correo-config.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

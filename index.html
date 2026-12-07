@@ -125,6 +125,8 @@ Tu sesión sigue abierta.</p>
   <!-- ============ PRINCIPAL ============ -->
   <section id="pantalla-principal" class="pantalla con-barra" hidden>
     <header class="cabecera">
+      <div class="cabecera-izq">
+      <button class="avatar-yo" type="button" aria-label="Abrir mi cuenta" title="Mi cuenta"></button>
       <div class="cabecera-texto">
         <div class="conexion" aria-live="polite">
           <span id="conexion-punto" class="punto punto-rojo"></span>
@@ -140,6 +142,7 @@ Tu sesión sigue abierta.</p>
           <button class="icono-boton acento" type="submit" aria-label="Guardar título">
             <svg class="ico" width="20" height="20"><use href="#i-check"/></svg></button>
         </form>
+      </div>
       </div>
       <button id="bloquear" class="icono-boton" type="button" aria-label="Bloquear app" title="Bloquear (pide el PIN otra vez)">
         <svg class="ico" width="20" height="20"><use href="#i-candado"/></svg>
@@ -188,27 +191,34 @@ Tu sesión sigue abierta.</p>
   <!-- ============ HISTORIAL ============ -->
   <section id="pantalla-historial" class="pantalla con-barra" hidden>
     <header class="cabecera">
+      <div class="cabecera-izq">
+      <button class="avatar-yo" type="button" aria-label="Abrir mi cuenta" title="Mi cuenta"></button>
       <div class="cabecera-texto">
         <h1 class="titulo">Historial</h1>
         <span id="historial-de" class="texto-suave chico"></span>
       </div>
+      </div>
     </header>
     <div class="filtros" role="group" aria-label="Filtrar historial">
       <button class="filtro activo" type="button" data-filtro="todo">Todo</button>
-      <button class="filtro" type="button" data-filtro="ok">Aperturas</button>
+      <button class="filtro" type="button" data-filtro="abrir">Aperturas</button>
+      <button class="filtro" type="button" data-filtro="cerrar">Cierres</button>
       <button class="filtro" type="button" data-filtro="error">Fallidas</button>
     </div>
     <div id="lista-historial" class="columna-chica"></div>
-    <p id="historial-vacio" class="texto-suave centrado">Aún no hay aperturas registradas.</p>
+    <p id="historial-vacio" class="texto-suave centrado">Aún no hay movimientos registrados.</p>
     <button id="borrar-historial" class="boton boton-peligro" type="button" hidden>Borrar historial</button>
   </section>
 
   <!-- ============ PERSONAS (nombre, personas e invitaciones) ============ -->
   <section id="pantalla-porton" class="pantalla con-barra" hidden>
     <header class="cabecera">
+      <div class="cabecera-izq">
+      <button class="avatar-yo" type="button" aria-label="Abrir mi cuenta" title="Mi cuenta"></button>
       <div class="cabecera-texto">
         <h1 class="titulo">Personas</h1>
         <span id="personas-de" class="texto-suave chico"></span>
+      </div>
       </div>
     </header>
 
@@ -235,8 +245,10 @@ Tu sesión sigue abierta.</p>
             <button id="compartir-invitacion" class="boton boton-primario" type="button">Compartir</button>
           </div>
         </div>
-        <h3 class="texto-suave">Invitaciones pendientes</h3>
-        <ul id="lista-invitaciones" class="lista-simple"></ul>
+        <div id="bloque-pendientes" hidden>
+          <h3 class="texto-suave">Invitaciones pendientes</h3>
+          <ul id="lista-invitaciones" class="lista-simple"></ul>
+        </div>
       </div>
 
       <form id="form-nombre" class="tarjeta formulario" novalidate>
@@ -329,7 +341,7 @@ Tu sesión sigue abierta.</p>
       </button>
     </div>
 
-    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v1.9.3</p>
+    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v2.2</p>
   </section>
 
   <!-- ============ ADMINISTRACIÓN ============ -->

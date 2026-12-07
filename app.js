@@ -1,5 +1,5 @@
 /* =========================================================
-   Varela Automation — versión Firebase (Etapa 1.9, nombres de persona)
+   Varela Automation — versión Firebase (Etapa 2.2, correo de bienvenida)
    Registro, activación por código, invitaciones y panel de administración.
    JavaScript puro con módulos. Sin frameworks ni build.
    ========================================================= */
@@ -13,6 +13,7 @@ import {
   serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 import { firebaseConfig } from './firebase-config.js';
+import { URL_CORREO } from './correo-config.js';
 
 // ---------- Constantes ----------
 const CLAVES = {
@@ -34,6 +35,13 @@ const INVITACION_MS = 24 * 60 * 60 * 1000;
 const MAX_FALLOS_PIN = 5;
 const TITULO_DEFECTO = 'Mis dispositivos';
 const NOMBRE_MAX = 15; // largo máximo del nombre de persona
+// Colores de los avatares: cada persona tiene siempre el mismo (sale de su código de usuario)
+const PALETA_AVATAR = ['#f97316', '#8b5cf6', '#3b82f6', '#14b8a6', '#ec4899', '#f59e0b', '#22c55e', '#ef4444'];
+function colorAvatar(uid) {
+  let h = 0;
+  for (const c of String(uid || '?')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return PALETA_AVATAR[h % PALETA_AVATAR.length];
+}
 const PANTALLAS_BARRA = ['pantalla-principal', 'pantalla-historial', 'pantalla-porton', 'pantalla-cuenta'];
 const ALFABETO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I para no confundir
 
@@ -161,6 +169,7 @@ function conectarEventos() {
   $('form-titulo').addEventListener('submit', guardarTitulo);
   $('form-mi-nombre').addEventListener('submit', guardarMiNombre);
   $('borrar-historial').addEventListener('click', borrarHistorial);
+  document.querySelectorAll('.avatar-yo').forEach((b) => b.addEventListener('click', abrirCuenta));
   $('titulo-campo').addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarEdicionTitulo(); });
   document.querySelectorAll('.filtro').forEach((b) => b.addEventListener('click', () => {
     filtroHistorial = b.dataset.filtro;
@@ -225,6 +234,19 @@ function ponerModoRegistro(registro) {
   ['login-correo', 'login-clave', 'login-clave2'].forEach(limpiarErrorCampo);
 }
 
+// Avisa al script de Google para que mande el correo de bienvenida. Si algo falla, no afecta el registro.
+function enviarBienvenida(user) {
+  if (!URL_CORREO || !user || typeof user.getIdToken !== 'function') return;
+  user.getIdToken()
+    .then((idToken) => fetch(URL_CORREO, {
+      method: 'POST',
+      mode: 'no-cors',
+      keepalive: true,
+      body: JSON.stringify({ idToken, app: location.origin + location.pathname.replace(/index\.html$/, '') }),
+    }))
+    .catch(() => {});
+}
+
 async function enviarLogin(ev) {
   ev.preventDefault();
   const correo = $('login-correo').value.trim();
@@ -243,7 +265,7 @@ async function enviarLogin(ev) {
 
   $('login-boton').disabled = true;
   try {
-    if (modoRegistro) await createUserWithEmailAndPassword(auth, correo, clave);
+    if (modoRegistro) enviarBienvenida((await createUserWithEmailAndPassword(auth, correo, clave)).user);
     else await signInWithEmailAndPassword(auth, correo, clave);
     $('login-clave').value = '';
     $('login-clave2').value = '';
@@ -513,6 +535,8 @@ function entrar() {
   desuscribirGeneral.push(onValue(ref(db, `admins/${usuario.uid}`), (s) => {
     esAdmin = s.val() === true;
     $('ir-admin').hidden = !esAdmin;
+    suscribirInvitaciones();
+    if (!$('pantalla-porton').hidden) pintarPantallaPorton();
   }, () => { esAdmin = false; $('ir-admin').hidden = true; }));
   // Título de la pantalla de inicio ("Mis dispositivos" o el que elijas)
   pintarTitulo(leer(CLAVES.titulo + '.' + usuario.uid, null));
@@ -524,6 +548,7 @@ function entrar() {
   }, () => {}));
   // Tu nombre (el que ven las demás personas)
   miNombre = String(leer(CLAVES.nombre + '.' + usuario.uid, '') || '');
+  pintarAvatares();
   desuscribirGeneral.push(onValue(ref(db, `usuarios/${usuario.uid}/nombre`), (s) => {
     if (typeof s.val() === 'string') {
       miNombre = s.val();
@@ -589,7 +614,20 @@ async function guardarTitulo(ev) {
   }
 }
 
+// La lista de invitaciones pendientes solo la puede leer la administradora (lo exigen las reglas de Firebase).
+let desuscribirInv = null;
+function suscribirInvitaciones() {
+  if (desuscribirInv) { desuscribirInv(); desuscribirInv = null; }
+  datosPorton.invitaciones = {};
+  if (!esAdmin || !portonId) return;
+  desuscribirInv = onValue(ref(db, `portones/${portonId}/invitaciones`), (s) => {
+    datosPorton.invitaciones = s.val() || {};
+    if (!$('pantalla-porton').hidden) pintarPantallaPorton();
+  }, () => {});
+}
+
 function dejarPorton() {
+  if (desuscribirInv) { desuscribirInv(); desuscribirInv = null; }
   desuscribirPorton.forEach((f) => f());
   desuscribirPorton = [];
   estadoPorton = null;
@@ -708,7 +746,7 @@ function seleccionarPorton(id) {
     datosPorton.nombre = s.val() || 'Dispositivo';
     $('porton-nombre').textContent = datosPorton.nombre;
     $('personas-de').textContent = 'Quién puede abrir ' + datosPorton.nombre;
-    $('historial-de').textContent = datosPorton.nombre + ' · últimas 50 aperturas';
+    $('historial-de').textContent = datosPorton.nombre + ' · últimos 50 movimientos';
     const op = [...$('selector-porton').options].find((o) => o.value === id);
     if (op) op.textContent = datosPorton.nombre;
     if (!$('pantalla-porton').hidden) pintarPantallaPorton();
@@ -732,10 +770,7 @@ function seleccionarPorton(id) {
     sincronizarNombre();
   }, () => {}));
 
-  desuscribirPorton.push(onValue(ref(db, `${base}/invitaciones`), (s) => {
-    datosPorton.invitaciones = s.val() || {};
-    if (!$('pantalla-porton').hidden) pintarPantallaPorton();
-  }, () => {}));
+  suscribirInvitaciones();
 
   desuscribirPorton.push(onValue(ref(db, `${base}/estado`), (s) => {
     estadoPorton = s.val();
@@ -1063,7 +1098,9 @@ function pintarHistorial(lista) {
 
   const caja = $('lista-historial');
   caja.innerHTML = '';
-  const filtrada = lista.filter((r) => filtroHistorial === 'todo' || tipoEvento(r) === filtroHistorial);
+  const accionDe = (r) => (r.accion === 'cerrar' ? 'cerrar' : 'abrir');
+  const filtrada = lista.filter((r) => filtroHistorial === 'todo'
+    || (filtroHistorial === 'error' ? tipoEvento(r) === 'error' : accionDe(r) === filtroHistorial));
   $('historial-vacio').hidden = filtrada.length > 0;
   $('historial-vacio').textContent = lista.length === 0 ? 'Aún no hay movimientos registrados.' : 'No hay registros con este filtro.';
 
@@ -1091,13 +1128,20 @@ function pintarHistorial(lista) {
     quien.textContent = fraseEvento(r);
     const que = document.createElement('span');
     que.className = 'que';
-    que.textContent = tipo === 'ok' ? 'Confirmada por el equipo'
+    const estadoTxt = tipo === 'ok' ? 'Confirmada por el equipo'
       : (tipo === 'error' ? 'El equipo no respondió' : String(r.resultado || 'Esperando confirmación'));
+    que.textContent = `${datosPorton.nombre} · ${estadoTxt}`;
     info.append(quien, que);
+    const lado = document.createElement('div');
+    lado.className = 'lado';
+    const tag = document.createElement('span');
+    tag.className = 'tag-accion ' + accionDe(r);
+    tag.textContent = accionDe(r) === 'cerrar' ? 'Cierre' : 'Apertura';
     const hora = document.createElement('span');
     hora.className = 'hora';
     hora.textContent = horaCorta(r.ts);
-    fila.append(ic, info, hora);
+    lado.append(tag, hora);
+    fila.append(ic, info, lado);
     grupo.append(fila);
   }
 }
@@ -1205,7 +1249,9 @@ function pintarPantallaPorton() {
   miembros.forEach(([uid, m], i) => {
     const li = document.createElement('li');
     const av = document.createElement('span');
-    av.className = 'avatar' + (i % 4 ? ' c' + (i % 4) : '');
+    av.className = 'avatar';
+    av.style.background = colorAvatar(uid);
+    av.style.color = '#0b0d10';
     av.textContent = nombreDe(uid, m.correo).charAt(0).toUpperCase();
     const info = document.createElement('div');
     info.className = 'info';
@@ -1232,9 +1278,11 @@ function pintarPantallaPorton() {
     ul.append(li);
   });
 
-  // Invitaciones pendientes
+  // Invitaciones pendientes: solo para la administradora
+  $('bloque-pendientes').hidden = !esAdmin;
   const ulInv = $('lista-invitaciones');
   ulInv.innerHTML = '';
+  if (!esAdmin) return;
   const ahora = ahoraServidor();
   const pendientes = Object.entries(datosPorton.invitaciones || {});
   if (pendientes.length === 0) {
@@ -1294,11 +1342,21 @@ async function crearInvitacion() {
 
 async function compartirInvitacion() {
   const codigo = $('invitacion-codigo').textContent;
-  const texto = `Te invito a "${datosPorton.nombre}" en Varela Automation.\n` +
-    `1) Abre ${location.origin}${location.pathname}\n2) Crea tu cuenta\n` +
-    `3) Toca "Agregar dispositivo" y escribe el código: ${codigo}\n(Vale por 24 horas y para una sola persona.)`;
+  const quien = miNombre || (usuario && usuario.email ? usuario.email.split('@')[0] : 'Una persona');
+  const enlace = location.origin + location.pathname.replace(/index\.html$/, '');
+  const texto = `Buen día,\n\n` +
+    `${quien} te invita a unirte al dispositivo "${datosPorton.nombre}" en Varela Automation.\n\n` +
+    `🔑 Tu código de invitación:\n\n      ${codigo}\n\n` +
+    `Para activarlo:\n` +
+    `1. Abre la app: ${enlace}\n` +
+    `2. Crea tu cuenta o inicia sesión\n` +
+    `3. Entra a "Agregar dispositivo"\n` +
+    `4. Ingresa el código\n\n` +
+    `El código tiene una vigencia de 24 horas y puede usarse una sola vez.\n\n` +
+    `Quedamos atentos a cualquier consulta.\n` +
+    `Saludos cordiales,\n${quien}\nVarela Automation`;
   if (navigator.share) {
-    try { await navigator.share({ title: 'Invitación Varela Automation', text: texto }); } catch { /* cancelado */ }
+    try { await navigator.share({ title: 'Invitación a Varela Automation', text: texto }); } catch { /* cancelado */ }
   } else {
     copiar(texto, $('compartir-invitacion'));
   }
@@ -1339,12 +1397,21 @@ async function salirDelPorton() {
 // =========================================================
 // CUENTA
 // =========================================================
+function pintarAvatares() {
+  if (!usuario) return;
+  const letra = (miNombre || usuario.email || '?').charAt(0).toUpperCase();
+  const color = colorAvatar(usuario.uid);
+  document.querySelectorAll('.avatar-yo').forEach((b) => { b.textContent = letra; b.style.background = color; });
+}
+
 function pintarCuenta() {
+  pintarAvatares();
   const correo = usuario ? usuario.email || '' : '';
   $('cuenta-correo').textContent = miNombre || correo;
   $('cuenta-sub').textContent = miNombre ? correo : 'Sesión iniciada en este teléfono';
   $('cuenta-uid').textContent = usuario ? usuario.uid : '';
   $('cuenta-inicial').textContent = (miNombre || correo || '?').charAt(0).toUpperCase();
+  $('cuenta-inicial').style.background = colorAvatar(usuario && usuario.uid);
   if (document.activeElement !== $('mi-nombre')) $('mi-nombre').value = miNombre;
   $('ir-admin').hidden = !esAdmin;
 }
