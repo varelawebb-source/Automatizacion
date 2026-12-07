@@ -427,3 +427,21 @@ h3 { font-size: .9rem; margin: 4px 0 0; font-weight: 600; }
 .toast-punto { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .toast-punto.verde { background: #34d27b; }
 .toast-punto.rojo { background: #f87171; }
+
+/* Historial: etiqueta Apertura / Cierre */
+.evento > .lado { flex: none; align-items: flex-end; gap: 4px; }
+.tag-accion { font-size: .72rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; letter-spacing: .02em; }
+.tag-accion.abrir { color: var(--acento); background: var(--acento-fondo); }
+.tag-accion.cerrar { color: var(--rojo-suave); background: #3a1f22; }
+
+/* Avatar con la inicial (arriba a la izquierda, toca para abrir Cuenta) */
+.cabecera-izq { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.avatar-yo {
+  width: 42px; height: 42px; border-radius: 50%; border: none; flex: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--titulos); font-size: 1.1rem; font-weight: 700; text-transform: uppercase;
+  background: #f97316; color: #0b0d10;
+  transition: transform .12s;
+}
+.avatar-yo:active { transform: scale(.92); }
+.avatar-yo:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
