@@ -185,7 +185,7 @@ h3 { font-size: .9rem; margin: 4px 0 0; font-weight: 600; }
 
 /* ===== Principal ===== */
 .titulo-fila { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.titulo-fila .titulo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.titulo-fila .titulo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(1rem, 4.8vw, 1.65rem); }
 .campo-titulo { height: 44px; font: 700 1.2rem var(--titulos); }
 .conexion { display: flex; align-items: center; gap: 6px; font-size: .85rem; color: var(--suave); }
 .punto { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
