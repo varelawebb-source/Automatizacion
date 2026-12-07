@@ -17,6 +17,12 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
   <link rel="stylesheet" href="styles.css">
+  <div id="pantalla-actualizar" class="pantalla-actualizar" role="alertdialog" aria-labelledby="act-titulo" hidden>
+    <div class="act-logo">V</div>
+    <h2 id="act-titulo">Hay una versión nueva</h2>
+    <p>Actualiza para seguir usando Varela Automation. Solo toma un momento.</p>
+    <button id="boton-actualizar" class="boton boton-primario" type="button">Actualizar ahora</button>
+  </div>
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -309,6 +315,14 @@ Tu sesión sigue abierta.</p>
       </div>
     </div>
 
+    <div id="caja-instalar" class="tarjeta fila-instalar" hidden>
+      <div class="perfil-texto">
+        <strong>Instalar la app</strong>
+        <span class="texto-suave chico">Ábrela como una app, sin el navegador</span>
+      </div>
+      <button id="boton-instalar" class="boton boton-secundario boton-mini-ancho" type="button">Instalar</button>
+    </div>
+
     <form id="form-mi-nombre" class="tarjeta formulario" autocomplete="off" novalidate>
       <h2>Tu nombre</h2>
       <label>Así te ven las demás personas (máximo 15 letras)
@@ -340,7 +354,7 @@ Tu sesión sigue abierta.</p>
       </button>
     </div>
 
-    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v2.2.2</p>
+    <p class="texto-suave chico centrado">Solo para práctica · Varela Automation v2.3</p>
   </section>
 
   <!-- ============ ADMINISTRACIÓN ============ -->

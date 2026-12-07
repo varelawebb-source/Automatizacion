@@ -136,9 +136,37 @@ function configuracionLista() {
 }
 
 function registrarServiceWorker() {
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW:', e));
-  }
+  if (!('serviceWorker' in navigator)) return;
+  // Si ya había una versión controlando la página y llega otra, pedimos actualizar (pantalla obligatoria).
+  const habiaControl = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (habiaControl) $('pantalla-actualizar').hidden = false;
+  });
+  $('boton-actualizar').addEventListener('click', () => location.reload());
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    const buscar = () => reg.update().catch(() => {});
+    setInterval(buscar, 10 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) buscar(); });
+  }).catch((e) => console.warn('SW:', e));
+}
+
+// Botón "Instalar la app" (solo aparece si el navegador deja instalarla y aún no está instalada)
+let avisoInstalar = null;
+function prepararInstalar() {
+  const caja = $('caja-instalar');
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    avisoInstalar = e;
+    caja.hidden = false;
+  });
+  window.addEventListener('appinstalled', () => { avisoInstalar = null; caja.hidden = true; });
+  $('boton-instalar').addEventListener('click', async () => {
+    if (!avisoInstalar) return;
+    avisoInstalar.prompt();
+    try { await avisoInstalar.userChoice; } catch (e) { /* nada */ }
+    avisoInstalar = null;
+    caja.hidden = true;
+  });
 }
 
 function mostrar(id) {
@@ -170,6 +198,7 @@ function conectarEventos() {
   $('form-mi-nombre').addEventListener('submit', guardarMiNombre);
   $('borrar-historial').addEventListener('click', borrarHistorial);
   document.querySelectorAll('.avatar-yo').forEach((b) => b.addEventListener('click', abrirCuenta));
+  prepararInstalar();
   $('titulo-campo').addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarEdicionTitulo(); });
   document.querySelectorAll('.filtro').forEach((b) => b.addEventListener('click', () => {
     filtroHistorial = b.dataset.filtro;
